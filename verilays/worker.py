@@ -7,7 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 import verilays
-from verilays import otel, webhook
+from verilays import cloud, otel, webhook
 from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseDown
 from verilays.platforms import PLATFORMS
 from verilays.systems import SYSTEMS
@@ -88,7 +88,8 @@ def run_once(now=None):
     A verified before deadline_at is checked again; if it no longer checks out, someone else
     changed it after the agent's write, so it becomes ambiguous (final), never a failure.
     A check that raises keeps the row's status until its late deadline, then expired.
-    With VERILAYS_WEBHOOK_URL set, every final failure is then sent there once (see _notify).
+    With VERILAYS_WEBHOOK_URL set, every final failure is then sent there once (see _deliver).
+    With VERILAYS_CLOUD_URL set, every final verdict is then sent there once (see _deliver).
     With an OTLP exporter set, every final verdict in a trace is then sent as a span once (see _export_spans).
     """
     # A row that stays pending must not come back in this pass, so each batch starts after the last one.
@@ -127,7 +128,10 @@ def run_once(now=None):
                 after = (last["created_at"], last["action_id"])
             webhook_url = os.environ.get(webhook.ENV)
             if webhook_url:
-                _notify(conn, now, webhook_url)
+                _deliver(conn, now, webhook_url, "webhook")
+            cloud_url = os.environ.get(cloud.ENV)
+            if cloud_url:
+                _deliver(conn, now, cloud_url, "cloud")
             if exporter:
                 _export_spans(conn, now, exporter)
     finally:
@@ -203,11 +207,14 @@ def _check_row(conn, row, now, connections, platforms=()):
                  row["action_id"], row["action_type"], status, res.status, attempt,
                  res.evidence)
 
+    # A verified verdict goes to the cloud as soon as it is set, so turning
+    # ambiguous afterwards is a second event: clear cloud_sent to send it too.
+    cloud_sent = False if row["status"] == "verified" and status == "ambiguous" else row["cloud_sent"]
     conn.execute(
         "UPDATE verilays_actions SET status = %s, error = %s, evidence = %s, checker_version = %s, duplicate_of = %s,"
-        " attempts = %s, updated_at = %s WHERE action_id = %s",
+        " attempts = %s, updated_at = %s, cloud_sent = %s WHERE action_id = %s",
         (status, error, _jsonb(evidence) if evidence is not None else None, checker_version, duplicate_of, attempt,
-         now, row["action_id"]),
+         now, cloud_sent, row["action_id"]),
     )
 
     # Only on a change: a verified row is rechecked every pass until its deadline.
@@ -219,43 +226,52 @@ def _check_row(conn, row, now, connections, platforms=()):
             _send_verdict(platform, row, status, sent_evidence)
 
 
-def _notify(conn, now, url):
-    """Send every final failure not sent yet to the webhook, and mark it notified.
+def _deliver(conn, now, url, to):
+    """Send every final verdict not sent yet to the `to` destination, and mark it sent.
 
-    ambiguous and expired are final when set. missing and mismatch are final once the late
-    deadline passes, because before that a later check can still make them verified_late.
-    Stops at the first failed send: the rest stay unnotified and are tried next pass,
-    so a down webhook costs one timeout per pass, not one per failure.
+    The statuses in destinations are final when set. missing and mismatch are final once
+    the late deadline passes, because before that a later check can still make them verified_late.
+    A cloud verified verdict that later turns ambiguous is sent again: _check_row clears cloud_sent.
+    Stops at the first failed send: the rest stay unsent and are tried next pass,
+    so a down destination costs one timeout per pass, not one per verdict.
     """
+    # Where final verdicts are sent: the flag marking a row sent, the statuses that are
+    # final as soon as they are set, and the module whose send(url, row) posts it.
+    # The webhook gets only failures; the cloud gets every verdict, verified included.
+    destinations = {
+        "webhook": ("notified", ("ambiguous", "expired"), webhook),
+        "cloud": ("cloud_sent", ("verified", "verified_late", "ambiguous", "expired"), cloud),
+    }
+
+    flag, final_now, module = destinations[to]
     while True:
         with conn.transaction():
             rows = conn.execute(
-                "SELECT * FROM verilays_actions"
-                " WHERE NOT notified"
-                " AND (status IN ('ambiguous', 'expired')"
+                f"SELECT * FROM verilays_actions WHERE NOT {flag}"
+                " AND (status = ANY(%s)"
                 " OR (status IN ('missing', 'mismatch')"
                 "     AND deadline_at + (deadline_at - created_at) <= %s))"
                 " ORDER BY created_at, action_id LIMIT %s FOR UPDATE SKIP LOCKED",
-                (now, BATCH_SIZE),
+                (list(final_now), now, BATCH_SIZE),
             ).fetchall()
             for row in rows:
-                if not _send_to_webhook(url, row):
+                if not _send(module, url, row, to):
                     return
-                conn.execute("UPDATE verilays_actions SET notified = true WHERE action_id = %s",
+                conn.execute(f"UPDATE verilays_actions SET {flag} = true WHERE action_id = %s",
                              (row["action_id"],))
         if len(rows) < BATCH_SIZE:
             return
 
 
-def _send_to_webhook(url, row):
-    # A webhook being down must not stop the worker; the row is sent again next pass.
+def _send(module, url, row, to):
+    # A destination being down must not stop the worker; the row is sent again next pass.
     try:
-        webhook.send(url, row)
+        module.send(url, row)
     except Exception as e:
-        log.warning("action %s → %s not sent to the webhook, retrying next pass: %r",
-                    row["action_id"], row["status"], e)
+        log.warning("action %s → %s not sent to the %s, retrying next pass: %r",
+                    row["action_id"], row["status"], to, e)
         return False
-    log.info("action %s → %s sent to the webhook", row["action_id"], row["status"])
+    log.info("action %s → %s sent to the %s", row["action_id"], row["status"], to)
     return True
 
 

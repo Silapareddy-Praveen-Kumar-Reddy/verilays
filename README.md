@@ -243,6 +243,16 @@ It sends `missing`, `mismatch`, `ambiguous` and `expired`, once each, only when 
 
 The body's `text` explains what happened in plain sentences, so a Slack incoming webhook shows it as the message. The other fields are for code: `action_id`, `tool_name`, `status`, `checker_version`, `evidence`, `error`, the saved `params` and `result`, and `run_id` and `span_id` (`null` when the tool ran outside a trace). If the webhook is down, the worker logs a warning and tries again on its next pass. An alert can arrive twice, so use `action_id` to skip one you've already seen.
 
+### Every verdict to Verilays cloud
+
+A hosted history needs the successes too, not only the failures. Give the worker a second URL, and it POSTs every final verdict there as JSON, `verified` included:
+
+```
+VERILAYS_CLOUD_URL=https://cloud.verilays.dev/hook/<token>
+```
+
+`verified` is sent as soon as it's set; if the record then changes before the deadline, `ambiguous` follows as a second event for the same `action_id`. `missing` and `mismatch` wait for the late window, as with the webhook. The body is smaller than the webhook's — `action_id`, `tool_name`, `system`, `status`, `evidence`, `error`, `checker_version`, `run_id`, `span_id` and the times, with no `params`, no `result` and no `text` — so only what was checked leaves your infrastructure. The two URLs are independent: setting both sends failures to the webhook and everything to the cloud, each exactly once. If the cloud is down, the worker logs a warning and tries again on its next pass; a verdict can arrive twice, so use `action_id` and `status` to skip one you've already seen.
+
 ### Ask from an agent (MCP)
 
 `verilays mcp` is a read-only MCP server over the action store, so an agent can ask "what failed?". It runs with [`uv`](https://docs.astral.sh/uv/), which downloads `verilays` from PyPI the first time it starts:
@@ -293,7 +303,7 @@ The server runs on your machine over stdio, with no port, and opens the action s
 
 If Verilays can't record a call, your tool still runs and returns as normal. It never breaks your agent.
 
-Everything runs in your infrastructure: the action store is your Postgres, and the worker is your container (`Dockerfile`, configured with env vars only). Nothing is sent to us. If you turn on Langfuse, an OpenTelemetry backend or a webhook, verdicts go to your own project, backend or URL.
+Everything runs in your infrastructure: the action store is your Postgres, and the worker is your container (`Dockerfile`, configured with env vars only). Nothing is sent to us unless you set `VERILAYS_CLOUD_URL`. If you turn on Langfuse, an OpenTelemetry backend or a webhook, verdicts go to your own project, backend or URL.
 
 ## Statuses
 
