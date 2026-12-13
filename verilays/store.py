@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS verilays_actions (
     next_check_at timestamptz,
     deadline_at timestamptz NOT NULL,
     notified boolean NOT NULL DEFAULT false,
+    cloud_sent boolean NOT NULL DEFAULT false,
     otel_exported boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
@@ -61,6 +62,11 @@ ADD_OTEL_EXPORTED = """
 ALTER TABLE verilays_actions ADD COLUMN IF NOT EXISTS otel_exported boolean NOT NULL DEFAULT false
 """
 
+# Stores created before the cloud sender existed get the column; their final rows are then sent once.
+ADD_CLOUD_SENT = """
+ALTER TABLE verilays_actions ADD COLUMN IF NOT EXISTS cloud_sent boolean NOT NULL DEFAULT false
+"""
+
 
 def _json_default(value):
     """A value json can't write: an Enum as its value, what the tool writes to the column;
@@ -80,6 +86,7 @@ def create_table(dsn):
             conn.execute(CREATE_INDEX)
             conn.execute(ADD_CHECKER_VERSION)
             conn.execute(ADD_OTEL_EXPORTED)
+            conn.execute(ADD_CLOUD_SENT)
     except Exception as e:
         log.warning("failed to create verilays tables: %s", e)
 

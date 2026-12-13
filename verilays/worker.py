@@ -7,7 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 import verilays
-from verilays import otel, webhook
+from verilays import cloud, otel, webhook
 from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseDown
 from verilays.platforms import PLATFORMS
 from verilays.systems import SYSTEMS
@@ -89,6 +89,7 @@ def run_once(now=None):
     changed it after the agent's write, so it becomes ambiguous (final), never a failure.
     A check that raises keeps the row's status until its late deadline, then expired.
     With VERILAYS_WEBHOOK_URL set, every final failure is then sent there once (see _notify).
+    With VERILAYS_CLOUD_URL set, every final verdict is then sent there once (see _notify_cloud).
     With an OTLP exporter set, every final verdict in a trace is then sent as a span once (see _export_spans).
     """
     # A row that stays pending must not come back in this pass, so each batch starts after the last one.
@@ -128,6 +129,9 @@ def run_once(now=None):
             webhook_url = os.environ.get(webhook.ENV)
             if webhook_url:
                 _notify(conn, now, webhook_url)
+            cloud_url = os.environ.get(cloud.ENV)
+            if cloud_url:
+                _notify_cloud(conn, now, cloud_url)
             if exporter:
                 _export_spans(conn, now, exporter)
     finally:
@@ -203,11 +207,14 @@ def _check_row(conn, row, now, connections, platforms=()):
                  row["action_id"], row["action_type"], status, res.status, attempt,
                  res.evidence)
 
+    # A verified verdict goes to the cloud as soon as it is set, so turning
+    # ambiguous afterwards is a second event: clear cloud_sent to send it too.
+    cloud_sent = False if row["status"] == "verified" and status == "ambiguous" else row["cloud_sent"]
     conn.execute(
         "UPDATE verilays_actions SET status = %s, error = %s, evidence = %s, checker_version = %s, duplicate_of = %s,"
-        " attempts = %s, updated_at = %s WHERE action_id = %s",
+        " attempts = %s, updated_at = %s, cloud_sent = %s WHERE action_id = %s",
         (status, error, _jsonb(evidence) if evidence is not None else None, checker_version, duplicate_of, attempt,
-         now, row["action_id"]),
+         now, cloud_sent, row["action_id"]),
     )
 
     # Only on a change: a verified row is rechecked every pass until its deadline.
@@ -245,6 +252,48 @@ def _notify(conn, now, url):
                              (row["action_id"],))
         if len(rows) < BATCH_SIZE:
             return
+
+
+def _notify_cloud(conn, now, url):
+    """Send every final verdict not sent yet to the cloud, and mark it cloud_sent.
+
+    verified goes as soon as it is set; if it later turns ambiguous, _check_row
+    clears cloud_sent so that second verdict is sent too. verified_late, ambiguous
+    and expired are final when set. missing and mismatch are final once the late
+    deadline passes, as with the webhook.
+    Stops at the first failed send: the rest stay unsent and are tried next pass,
+    so a down cloud costs one timeout per pass, not one per verdict.
+    """
+    while True:
+        with conn.transaction():
+            rows = conn.execute(
+                "SELECT * FROM verilays_actions"
+                " WHERE NOT cloud_sent"
+                " AND (status IN ('verified', 'verified_late', 'ambiguous', 'expired')"
+                " OR (status IN ('missing', 'mismatch')"
+                "     AND deadline_at + (deadline_at - created_at) <= %s))"
+                " ORDER BY created_at, action_id LIMIT %s FOR UPDATE SKIP LOCKED",
+                (now, BATCH_SIZE),
+            ).fetchall()
+            for row in rows:
+                if not _send_to_cloud(url, row):
+                    return
+                conn.execute("UPDATE verilays_actions SET cloud_sent = true WHERE action_id = %s",
+                             (row["action_id"],))
+        if len(rows) < BATCH_SIZE:
+            return
+
+
+def _send_to_cloud(url, row):
+    # A cloud being down must not stop the worker; the row is sent again next pass.
+    try:
+        cloud.send(url, row)
+    except Exception as e:
+        log.warning("action %s → %s not sent to the cloud, retrying next pass: %r",
+                    row["action_id"], row["status"], e)
+        return False
+    log.info("action %s → %s sent to the cloud", row["action_id"], row["status"])
+    return True
 
 
 def _send_to_webhook(url, row):
