@@ -121,6 +121,18 @@ def create_order(customer, amount):
     return {"id": new_id}
 ```
 
+For a MongoDB collection, the same shape with `action.mongodb`, and the worker reads its connection URL from `VERILAYS_MONGODB` (or `VERILAYS_MONGODB_<DB>` when you pass `db=`, or your own variable's name with `url_env=`). The URL names the database, as in `mongodb://readonly:password@host:27017/shop`:
+
+```python
+@verilays.action.mongodb(collection="orders", lookup_field={"_id": "order_id"},
+                         fields_to_compare=["customer", "amount"], deadline="2m")
+def create_order(customer, amount):
+    ...
+    return {"order_id": str(new_id)}
+```
+
+A hex string matches an `ObjectId` `_id`. Only the compared fields are read back, so the rest of the document never reaches the action store. The worker only reads; give it a read-only user (MongoDB's built-in `read` role) so it can't write even if it tried. `exists=False` checks a delete tool, verified once the document is gone.
+
 For a Google Calendar event, use `action.google_calendar`:
 
 ```python
@@ -325,7 +337,7 @@ Every verdict also records the version of Verilays that produced it (`checker_ve
 
 ## What it doesn't do (yet)
 
-- **Postgres, MySQL and Google Calendar checks are built in.** For anything else, write the check yourself (below).
+- **Postgres, MySQL, MongoDB, Google Calendar and Stripe checks are built in.** For anything else, write the check yourself (below).
 - **It only sees actions that go through a wrapped tool.** If the agent never calls the tool, there's nothing to check.
 - **It checks that the record matches what the agent passed, not whether it was the right action.**
 - **A row that already existed with the same values reads as `verified`.**

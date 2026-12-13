@@ -17,6 +17,7 @@ from verilays import store
 from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, by_column, check_with_finder
 from verilays.systems import SYSTEMS
 from verilays.systems.google_calendar import GoogleCalendarCheck
+from verilays.systems.mongodb import MongoCheck
 from verilays.systems.mysql import MySQLCheck
 from verilays.systems.postgres import PostgresCheck
 from verilays.systems.stripe import StripeCheck
@@ -420,6 +421,47 @@ def _mysql(tool_name: str | None = None, *, table: str, db: str | None = None, u
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
+def _mongodb(tool_name: str | None = None, *, collection: str, db: str | None = None, url_env: str | None = None,
+             lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
+             deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
+             expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
+    """The worker reads the database's URL from VERILAYS_MONGODB and checks the document with mongo_document_matches.
+
+    db: only when the agent writes to more than one database; db="crm" reads VERILAYS_MONGODB_CRM instead.
+    The URL names the MongoDB database: mongodb://readonly:password@host:27017/shop.
+    url_env: the NAME of the variable the agent already connects with, not its value:
+    url_env="MONGODB_URI" reads MONGODB_URI instead. Only the name is saved, never the URL.
+
+    lookup_field: "_id", or {"_id": "order_id"} when the tool returns (or takes) the id under another name.
+    A hex string matches an ObjectId _id.
+    fields_to_compare: ["customer"] when the argument and the field share a name,
+    {"customer_name": "customer"} (field: argument) when they don't. A dotted field
+    ("address.city") reads into a subdocument.
+    duplicate_window: an earlier call with the same fields_to_compare values within this time
+    marks the later one as its duplicate.
+    exists=False: for a delete tool, verified once the document with lookup_field is gone.
+    expected: {"status": "cancelled"} for values the tool sets that aren't its arguments;
+    a field in both fields_to_compare and expected is checked against expected.
+    check_now: also check the write right after the tool returns, for the run's note to the LLM.
+    """
+    if fields_to_compare is None:
+        fields_to_compare = []
+    # Fail open: a mistake here must not break the tool, only leave it unchecked.
+    try:
+        parse_duration(deadline)
+        parse_duration(duplicate_window)
+        check = MongoCheck(db=db, url_env=url_env, collection=collection, lookup_field=lookup_field,
+                           fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
+    except (TypeError, ValueError) as e:
+        error = e  # `e` is cleared when the except block ends
+        return lambda fn: _leave_unchecked(fn, tool_name, error)
+
+    record = _action(tool_name, system="mongodb", check=dataclasses.asdict(check), deadline=deadline,
+                     from_state=from_state, check_now=check_now)
+
+    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
+
+
 def _google_calendar(tool_name: str | None = None, *, calendar: str | None = None, lookup_field: str | None = None,
                      fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False,
                      check_now: bool = False) -> Callable:
@@ -538,10 +580,11 @@ def _custom(tool_name: str | None = None, *, find: Callable | None = None,
 
 
 class _Action:
-    """Record actions with a built-in Postgres or MySQL check or an app-provided finder or verifier."""
+    """Record actions with a built-in Postgres, MySQL or MongoDB check or an app-provided finder or verifier."""
     __call__ = staticmethod(_action)
     postgres = staticmethod(_postgres)
     mysql = staticmethod(_mysql)
+    mongodb = staticmethod(_mongodb)
     google_calendar = staticmethod(_google_calendar)
     stripe = staticmethod(_stripe)
     custom = staticmethod(_custom)
@@ -559,6 +602,7 @@ class _LangGraph:
     __call__ = staticmethod(functools.partial(_action, from_state=True))
     postgres = staticmethod(functools.partial(_postgres, from_state=True))
     mysql = staticmethod(functools.partial(_mysql, from_state=True))
+    mongodb = staticmethod(functools.partial(_mongodb, from_state=True))
     google_calendar = staticmethod(functools.partial(_google_calendar, from_state=True))
     stripe = staticmethod(functools.partial(_stripe, from_state=True))
 
