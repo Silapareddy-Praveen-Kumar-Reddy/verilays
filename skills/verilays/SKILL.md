@@ -42,6 +42,7 @@ The SDK is Python. If the tools are written in another language, tell the person
 - **It writes to MySQL** (including MariaDB, RDS and PlanetScale): read [references/mysql.md](references/mysql.md).
 - **It writes to MongoDB** (including Atlas): read [references/mongodb.md](references/mongodb.md).
 - **It charges through Stripe** (a PaymentIntent): read [references/stripe.md](references/stripe.md).
+- **It books a hotel room in Mews** (a reservation): read [references/mews.md](references/mews.md).
 - **It writes anywhere else** (a calendar, a booking or CRM API, another database): read [references/other-systems.md](references/other-systems.md).
 
 Show the person the plan before editing: each tool, where it writes, and the check you'll add.
@@ -65,7 +66,7 @@ Show the person the plan before editing: each tool, where it writes, and the che
 - **A tool that writes more than once:** put a decorator on each function it already calls that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order row is fine. If the writes are inline in the tool's body, don't move them into functions: check the one write the tool's arguments and result can find, and tell the person the others aren't checked.
 - **A relative update** (`stock = stock - 2`) can be checked only for values known in advance, not for the change itself. Tell the person; don't rewrite it.
 - **A tool that neither returns nor takes the record's id** can't be looked up. Leave it unchecked and tell the person; don't change what it returns.
-- A LangGraph node takes the graph's state: use `verilays.langgraph.postgres(...)`, `verilays.langgraph.mysql(...)`, `verilays.langgraph.mongodb(...)`, `verilays.langgraph.stripe(...)` or `verilays.langgraph(...)` in place of `verilays.action...`, with `fields_to_compare` naming keys of the state.
+- A LangGraph node takes the graph's state: use `verilays.langgraph.postgres(...)`, `verilays.langgraph.mysql(...)`, `verilays.langgraph.mongodb(...)`, `verilays.langgraph.stripe(...)`, `verilays.langgraph.mews(...)` or `verilays.langgraph(...)` in place of `verilays.action...`, with `fields_to_compare` naming keys of the state.
 - When you're done, the diff of every tool file is decorator lines only (plus the import).
 
 ### 4b. Optional: tell the agent right away

@@ -17,6 +17,7 @@ from verilays import store
 from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, by_column, check_with_finder
 from verilays.systems import SYSTEMS
 from verilays.systems.google_calendar import GoogleCalendarCheck
+from verilays.systems.mews import MewsCheck
 from verilays.systems.mongodb import MongoCheck
 from verilays.systems.mysql import MySQLCheck
 from verilays.systems.postgres import PostgresCheck
@@ -526,6 +527,44 @@ def _stripe(tool_name: str | None = None, *, account: str | None = None, lookup_
     return _require_arguments(record, tool_name, compared_arguments, from_state)
 
 
+def _mews(tool_name: str | None = None, *, hotel: str | None = None, lookup_field: str,
+          fields_to_compare: list[str] | dict, expected_state: str = "Confirmed",
+          deadline: str = "1m", duplicate_window: str = "1m", from_state: bool = False,
+          check_now: bool = False) -> Callable:
+    """The worker reads the reservation back from Mews with VERILAYS_MEWS_CLIENT_TOKEN and the
+    hotel's access token in VERILAYS_MEWS, and checks it.
+
+    hotel: only when the agent books more than one hotel; hotel="split" reads VERILAYS_MEWS_SPLIT instead.
+    lookup_field: "reservation_id", the name the tool returns (or takes) the reservation's id under.
+    fields_to_compare: ["arrival", "departure"] when the arguments share the reservation fields' names,
+    {"room_category_id": "room_type"} (reservation field: argument) when they don't. The fields:
+    arrival, departure, room_category_id, rate_id, guest_id, guests, state. arrival and departure
+    are compared as dates in the hotel's time zone, so "2027-02-12" matches a stay that starts that
+    day at the hotel, whatever its check-in time in UTC. guests is the total of the reservation's person counts.
+    expected_state: the state a finished booking has, "Confirmed" unless the tool holds a room
+    ("Optional"). The state is always checked, so a canceled reservation never verifies; it is
+    rechecked until the late window ends, then reported as a mismatch naming its state.
+    duplicate_window: an earlier call with the same fields_to_compare values within this time
+    marks the later one as its duplicate, as when a retry books the same nights twice.
+    check_now: also check the reservation right after the tool returns, for the run's note to the LLM.
+    """
+    # Fail open: a mistake here must not break the tool, only leave it unchecked.
+    try:
+        parse_duration(deadline)
+        parse_duration(duplicate_window)
+        check = MewsCheck(hotel=hotel, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
+                          expected_state=expected_state, duplicate_window=duplicate_window)
+    except (TypeError, ValueError) as e:
+        error = e  # `e` is cleared when the except block ends
+        return lambda fn: _leave_unchecked(fn, tool_name, error)
+
+    compared_arguments = tuple(check.fields_to_compare.values())
+    record = _action(tool_name, system="mews", check=dataclasses.asdict(check), deadline=deadline,
+                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments), check_now=check_now)
+
+    return _require_arguments(record, tool_name, compared_arguments, from_state)
+
+
 def _require_arguments(record, tool_name, compared_arguments, from_state=False):
     def decorate(fn):
         if not from_state:
@@ -587,6 +626,7 @@ class _Action:
     mongodb = staticmethod(_mongodb)
     google_calendar = staticmethod(_google_calendar)
     stripe = staticmethod(_stripe)
+    mews = staticmethod(_mews)
     custom = staticmethod(_custom)
 
 
@@ -605,6 +645,7 @@ class _LangGraph:
     mongodb = staticmethod(functools.partial(_mongodb, from_state=True))
     google_calendar = staticmethod(functools.partial(_google_calendar, from_state=True))
     stripe = staticmethod(functools.partial(_stripe, from_state=True))
+    mews = staticmethod(functools.partial(_mews, from_state=True))
 
     def __getattr__(self, name):
         # Summary and summary_node import langchain, an optional dependency: loaded on first use.
