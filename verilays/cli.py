@@ -117,32 +117,47 @@ def skill(claude):
 
 
 @main.command()
-@click.option("--actions", "actions_path", required=True, type=click.Path(exists=True, dir_okay=False),
+@click.option("--actions", "actions_path", type=click.Path(exists=True, dir_okay=False),
               help="Past calls: CSV/Excel, or a Retell / Vapi / Langfuse JSON export.")
+@click.option("--from", "platform", type=click.Choice(["retell", "vapi", "langfuse"]),
+              help="Pull the last 7 days of calls from the platform instead, with the key in RETELL_API_KEY,"
+                   " VAPI_API_KEY or LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY.")
+@click.option("--since", help="With --from: start later than 7 days ago, e.g. 2d or 2026-12-10.")
+@click.option("--until", help="With --from: end before now, e.g. 1d or 2026-12-12.")
 @click.option("--records", "records_path", required=True, type=click.Path(exists=True, dir_okay=False),
               help="Records as they are now: CSV/Excel, JSON, or a Google Calendar .ics export.")
 @click.option("--setup", "setup_path", type=click.Path(exists=True, dir_okay=False),
               help="YAML: how each tool's calls are checked. Without it, prints the tools found and a draft setup.")
-def lookback(actions_path, records_path, setup_path):
-    """Check past calls against the records as they are now. Only reads the files; never calls the agent's tools."""
+def lookback(actions_path, platform, since, until, records_path, setup_path):
+    """Check past calls against the records as they are now. Only reads; never calls the agent's tools."""
     import datetime
 
     from verilays import lookback as core
+    from verilays.lookback.pull import PullError, pull
 
+    if (actions_path is None) == (platform is None):
+        raise click.UsageError("give --actions FILE or --from retell|vapi|langfuse, one of them")
+    if platform is None and (since or until):
+        raise click.UsageError("--since and --until go with --from")
     setup_text = None
     if setup_path is not None:
         setup_text = Path(setup_path).read_text(encoding="utf-8")
+    pulled = None
     try:
         columns = core.read_columns(setup_text) if setup_text is not None else {}
-        actions = core.load_actions(actions_path, columns=columns)
+        if platform is not None:
+            pulled = pull(platform, since, until)
+            actions = pulled.actions
+        else:
+            actions = core.load_actions(actions_path, columns=columns)
         records = core.load_records(records_path)
         if setup_text is None:
             click.echo(core.render_draft(actions, records))
             return
         setups = core.read_setup(setup_text)
-    except core.FileError as e:
+    except (core.FileError, PullError) as e:
         raise click.ClickException(str(e))
 
     verdicts = core.run_lookback(actions, records, setups)
     checked_at = datetime.datetime.now(datetime.timezone.utc)
-    click.echo(core.render(verdicts, checked_at))
+    click.echo(core.render(verdicts, checked_at, pulled=pulled))

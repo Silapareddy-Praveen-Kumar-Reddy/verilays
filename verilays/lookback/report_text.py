@@ -105,8 +105,9 @@ def _not_checked(skipped):
     return ", ".join(f"{tool} \u00d7{n}" for tool, n in sorted(tools.items()))
 
 
-def blocks(verdicts, checked_at):
-    """The report for one look-back run as blocks; checked_at is a UTC datetime.
+def blocks(verdicts, checked_at, pulled=None):
+    """The report for one look-back run as blocks; checked_at is a UTC datetime. pulled: what was pulled
+    from a platform, when the calls came from one.
 
     ("lead", [sentences]), ("table", heading, rows), ("lines", heading, [[call id, label, part, ...]], tone: bad, warn, muted or ok),
     ("text", sentence). Calls of tools with no check in the setup are listed once at the end and left
@@ -118,6 +119,8 @@ def blocks(verdicts, checked_at):
     if verdicts and all(v.status == "verified" and not _needs_attention(v) for v in verdicts):
         lead.append("The checked call passed." if len(verdicts) == 1
                     else f"All {len(verdicts)} checked calls passed.")
+    if pulled is not None:
+        lead.append(pulled.summary())
     lead.append(_window(verdicts, checked_at))
     out = [("lead", lead), ("table", "Results per agent", _table_rows(verdicts))]
 
@@ -144,14 +147,15 @@ def blocks(verdicts, checked_at):
     out.append(("text", _sample_sentence(len(attention), len(judged))))
     if skipped:
         out.append(("text", f"Not checked (no setup for these tools): {_not_checked(skipped)}"))
-    out.append(("text", "Verilays only read these files. It never called the agent's tools."))
+    read = f"calls from {pulled.platform.capitalize()} and the records" if pulled is not None else "these files"
+    out.append(("text", f"Verilays only read {read}. It never called the agent's tools."))
     return out
 
 
-def render(verdicts, checked_at):
+def render(verdicts, checked_at, pulled=None):
     """The report as plain text, as the command line prints it."""
     lines = []
-    for block in blocks(verdicts, checked_at):
+    for block in blocks(verdicts, checked_at, pulled=pulled):
         kind = block[0]
         if kind == "lead":
             lines += block[1]

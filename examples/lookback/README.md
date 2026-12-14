@@ -101,3 +101,23 @@ Undo your changes afterwards:
 ```bash
 git checkout examples/lookback/calendar.ics
 ```
+
+## 4. Pull straight from Retell, Vapi or Langfuse
+
+On your own agent, you can skip the export. `--from retell` (or `vapi`, `langfuse`) takes the place of `--actions`:
+it lists your calls from the last 7 days with your own key and fetches each one.
+
+```bash
+export RETELL_API_KEY=...        # or VAPI_API_KEY, or LANGFUSE_PUBLIC_KEY + LANGFUSE_SECRET_KEY (+ LANGFUSE_BASE_URL)
+uv run verilays lookback --from retell --records calendar.ics --setup setup.yaml
+```
+
+The keys are only read from these variables, and never printed.
+
+The report is the one from step 2, with a first line that says what was pulled:
+`Pulled from Retell, 2026-12-07T10:00:00Z to 2026-12-14T10:00:00Z: checked all 8 calls.`
+
+- `--since 2d` or `--since 2026-12-12` starts later, and `--until` ends earlier. The window never goes
+  further back than 7 days.
+- A call the platform can't send is listed under "Couldn't check", and the rest are still checked.
+- A refused key stops the run with the name of the variable to fix.
