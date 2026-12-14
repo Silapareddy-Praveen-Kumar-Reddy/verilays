@@ -25,7 +25,7 @@ def read_live(actions, setups, limiter=None):
             try:
                 read_rows = LIVE.get(setup.system)
                 if read_rows is None:
-                    raise LiveError(f"can't read {setup.system} live; use postgres or a --records file")
+                    raise LiveError(f"can't read {setup.system} live; use postgres, mysql or a --records file")
                 keys, columns = _keys_and_columns(calls, setup)
                 records[tool] = read_rows(keys, columns, setup, limiter, connections)
             except LiveError as e:

@@ -9,7 +9,7 @@ A system file has:
 
 Add it to LIVE below.
 """
-from verilays.lookback.systems import postgres
+from verilays.lookback.systems import mysql, postgres
 
 # A setup's `system` → that system's read_rows.
-LIVE = {"postgres": postgres.read_rows}
+LIVE = {"postgres": postgres.read_rows, "mysql": mysql.read_rows}
