@@ -7,7 +7,9 @@ from psycopg.rows import dict_row
 from tests.conftest import DSN
 from verilays.cli import main
 from verilays.lookback import Action, load_actions, read_setup, run_lookback
-from verilays.lookback.live import _connect, read_live
+from verilays.lookback.csv_io import FileError
+from verilays.lookback.live import read_live
+from verilays.lookback.systems.postgres import _connect
 
 ACTIONS = """call_id,time,agent,tool,result,start_time,email
 call-1,2026-11-02T10:00:00Z,receptionist,create_booking,"{""booking_id"": 1}",2026-11-03T10:00:00Z,dana@example.com
@@ -151,3 +153,45 @@ def test_a_tool_checked_from_a_file_still_needs_records(table, tmp_path):
     result = lookback(tmp_path, SETUP.replace("    system: postgres\n", ""))
 
     assert result.exit_code == 2
+
+
+def test_the_database_url_can_come_from_an_env_file(table, tmp_path, monkeypatch):
+    monkeypatch.delenv("VERILAYS_POSTGRES")
+    (tmp_path / "live.env").write_text(f"VERILAYS_POSTGRES={DSN}\n")
+    (tmp_path / "actions.csv").write_text(ACTIONS)
+    (tmp_path / "setup.yaml").write_text(SETUP)
+
+    result = CliRunner().invoke(main, ["lookback", "--env-file", str(tmp_path / "live.env"),
+                                       "--actions", str(tmp_path / "actions.csv"),
+                                       "--setup", str(tmp_path / "setup.yaml")])
+
+    assert result.exit_code == 0, result.output
+    assert "not checked" not in result.stderr
+
+
+def test_url_env_reads_the_database_from_the_agents_own_variable(table, monkeypatch):
+    monkeypatch.delenv("VERILAYS_POSTGRES")
+    monkeypatch.setenv("DATABASE_URL", DSN)
+    setups = read_setup(SETUP.replace("    table:", "    url_env: DATABASE_URL\n    table:"))
+
+    records, skipped = read_live(booking_calls(1), setups, CountingLimiter())
+
+    assert skipped == {}
+    assert [row["id"] for row in records["create_booking"]] == [1]
+
+
+def test_an_unset_url_env_variable_skips_the_tool_naming_it(table, monkeypatch):
+    monkeypatch.delenv("AGENT_DB", raising=False)
+    setups = read_setup(SETUP.replace("    table:", "    url_env: AGENT_DB\n    table:"))
+
+    records, skipped = read_live(booking_calls(1), setups, CountingLimiter())
+
+    assert records == {}
+    assert "AGENT_DB" in skipped["create_booking"]
+
+
+@pytest.mark.parametrize("settings", ["    db: crm\n    url_env: DATABASE_URL\n",
+                                      "    url_env: postgresql://u:secret@host/db\n"])
+def test_url_env_with_db_or_a_url_in_it_is_refused(settings):
+    with pytest.raises(FileError):
+        read_setup(SETUP.replace("    table:", settings + "    table:"))
