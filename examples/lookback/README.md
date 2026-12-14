@@ -47,14 +47,26 @@ The draft should look up `create_booking` by `id: event_id`, and compare `start`
 uv run verilays lookback --actions examples/lookback/calls.json --records examples/lookback/calendar.ics --setup examples/lookback/setup.yaml
 ```
 
-You should see this (only the "checked at" time differs):
+It prints counts and one line per catch, with no names, emails or times from the files, so it's safe for an
+AI assistant to read:
 
 ```
-9 calls from 2026-12-07T14:02:00Z to 2026-12-08T14:15:00Z, checked at 2026-12-04 11:14 UTC.
+9 tool calls in 8 calls checked: 4 verified, 1 mismatch, 1 missing, 1 duplicate, 2 ambiguous.
+create_booking · 7 Dec 16:20 · mismatch · start differed
+create_booking · 8 Dec 09:05 · missing · not found
+create_booking · 8 Dec 11:45 · duplicate · same record as an earlier call
+Full report, with values: /…/verilays-report-2026-12-14.html
+```
+
+The full report is that file, in the folder you ran the command from. Open it in a browser. It says this
+(only the "checked at" time differs):
+
+```
+9 tool calls in 8 calls from 2026-12-07T14:02:00Z to 2026-12-08T14:15:00Z, checked at 2026-12-04 11:14 UTC.
 
 Results per agent
-agent                    verified  mismatch  missing  ambiguous  unchecked
-agent_sunrise_reception         5         1        1          2          0
+agent                    verified  mismatch  missing  duplicate  ambiguous  unchecked
+agent_sunrise_reception         4         1        1          1          2          0
 
 Needs attention
 tc_03a  mismatch  start: expected 2026-12-09T14:00:00Z, got 2026-12-09T15:00:00Z
@@ -70,7 +82,7 @@ tc_02c  id=3m8x1c5p2r  start=2026-12-08T11:00:00-05:00  attendee_emails=frontdes
 tc_06a  id=8q3w7e1r5t  start=2026-12-11T11:00:00-05:00  attendee_emails=frontdesk@sunrise-dental.example, ariel@example.com
 tc_07a  id=9k2f7d1a0q  start=2026-12-10T10:00:00-05:00
 
-3 of 7 checked calls need attention (43%).
+3 of 7 checked tool calls need attention (43%).
 
 Not checked (no setup for these tools): check_availability ×3
 

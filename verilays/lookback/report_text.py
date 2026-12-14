@@ -1,11 +1,15 @@
-"""The look-back report as plain text, built from one list of blocks."""
+"""The look-back report as plain text and as an HTML page, both built from one list of blocks, and a brief
+without values for the command line."""
+import html
 import math
 from collections import Counter
+from pathlib import Path
 
 from .compare import time_order
 from .normalize import parse_time
 
-STATUSES = ("verified", "mismatch", "missing", "ambiguous", "unchecked")
+# The per-agent table's columns: each status, with duplicates counted in their own column whatever their status.
+COLUMNS = ("verified", "mismatch", "missing", "duplicate", "ambiguous", "unchecked")
 VERIFIED_EXAMPLES = 3
 
 
@@ -37,19 +41,23 @@ def _diff_text(verdict):
 
 
 def _table_rows(verdicts):
-    """[agent, verified, mismatch, missing, ambiguous, unchecked] per agent."""
+    """[agent, one count per column of COLUMNS] per agent."""
     rows = []
     for agent in sorted({verdict.action.agent for verdict in verdicts}):
-        mine = [verdict.status for verdict in verdicts if verdict.action.agent == agent]
-        rows.append([agent, *(mine.count(status) for status in STATUSES)])
+        mine = [_column(verdict) for verdict in verdicts if verdict.action.agent == agent]
+        rows.append([agent, *(mine.count(column) for column in COLUMNS)])
     return rows
+
+
+def _column(verdict):
+    return "duplicate" if verdict.duplicate_of is not None else verdict.status
 
 
 def _table(rows):
     width = max([len("agent"), *(len(row[0]) for row in rows)])
-    lines = ["agent".ljust(width) + "".join(f"  {status}" for status in STATUSES)]
+    lines = ["agent".ljust(width) + "".join(f"  {column}" for column in COLUMNS)]
     for agent, *counts in rows:
-        lines.append(agent.ljust(width) + "".join(f"  {n:>{len(status)}}" for n, status in zip(counts, STATUSES)))
+        lines.append(agent.ljust(width) + "".join(f"  {n:>{len(column)}}" for n, column in zip(counts, COLUMNS)))
     return lines
 
 
@@ -81,22 +89,31 @@ def _example_line(verdict):
 def _sample_sentence(attention, judged):
     """How often the agent's calls fail, from k misses in n calls; with none, the rule of three's bound."""
     if not judged:
-        return "No call could be checked."
+        return "No tool call could be checked."
     if attention:
-        return f"{attention} of {judged} checked calls need attention ({100 * attention / judged:.0f}%)."
-    return f"No misses in {judged} calls: fewer than about 1 in {math.ceil(judged / 3)} fail."
+        return f"{attention} of {judged} checked tool calls need attention ({100 * attention / judged:.0f}%)."
+    return f"No misses in {judged} tool calls: fewer than about 1 in {math.ceil(judged / 3)} fail."
 
 
 def _plural(n, word):
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+def _counted(verdicts):
+    """What was counted: tool calls, and the platform's calls they came in when the export names them."""
+    counted = _plural(len(verdicts), "tool call")
+    calls = {verdict.action.trace_id for verdict in verdicts if verdict.action.trace_id}
+    if calls:
+        counted += f" in {_plural(len(calls), 'call')}"
+    return counted
+
+
 def _window(verdicts, checked_at):
     checked = f"checked at {checked_at:%Y-%m-%d %H:%M} UTC"
     if not verdicts:
-        return f"No calls, {checked}."
+        return f"No tool calls, {checked}."
     by_time = sorted((v.action for v in verdicts), key=time_order)
-    return f"{_plural(len(verdicts), 'call')} from {by_time[0].time} to {by_time[-1].time}, {checked}."
+    return f"{_counted(verdicts)} from {by_time[0].time} to {by_time[-1].time}, {checked}."
 
 
 def _not_checked(skipped):
@@ -117,8 +134,8 @@ def blocks(verdicts, checked_at, pulled=None):
     verdicts = [verdict for verdict in verdicts if not verdict.no_setup]
     lead = []
     if verdicts and all(v.status == "verified" and not _needs_attention(v) for v in verdicts):
-        lead.append("The checked call passed." if len(verdicts) == 1
-                    else f"All {len(verdicts)} checked calls passed.")
+        lead.append("The checked tool call passed." if len(verdicts) == 1
+                    else f"All {len(verdicts)} checked tool calls passed.")
     if pulled is not None:
         lead.append(pulled.summary())
     lead.append(_window(verdicts, checked_at))
@@ -165,4 +182,99 @@ def render(verdicts, checked_at, pulled=None):
             lines += ["", block[1], *("  ".join(parts) for parts in block[2])]
         else:
             lines += ["", block[1]]
+    return "\n".join(lines)
+
+
+def _row_tone(section_tone, label):
+    """A row's color: green only for verified, orange only for a mismatch, red for missing and duplicate."""
+    if section_tone == "bad":
+        return "missing" if label in ("missing", "duplicate") else "mismatch"
+    return {"ok": "verified"}.get(section_tone, "muted")
+
+
+def render_html(verdicts, checked_at, pulled=None):
+    """The same report as a page that opens on its own: every sentence and line of the text, with the
+    table and one row per call in cards, and the styles inline.
+    """
+    e = html.escape
+    lead, out = [], []
+    for block in blocks(verdicts, checked_at, pulled=pulled):
+        kind = block[0]
+        if kind == "lead":
+            lead += [f'<p class="vl-sub">{e(sentence)}</p>' for sentence in block[1]]
+        elif kind == "table":
+            head = "".join(f"<th>{e(name)}</th>" for name in ("agent", *COLUMNS))
+            rows = []
+            for agent, *counts in block[2]:
+                cells = "".join(f'<td class="{"vl-n-" + column if n else "vl-zero"}" data-label="{column}">{n}</td>'
+                                for column, n in zip(COLUMNS, counts))
+                rows.append(f"<tr><th>{e(agent)}</th>{cells}</tr>")
+            out.append(f'<section class="vl-card"><h2>{e(block[1])}</h2><div class="vl-scroll"><table class="vl-table">'
+                       f"<thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div></section>")
+        elif kind == "lines":
+            heading, lines, tone = block[1], block[2], block[3]
+            items = []
+            for call_id, label, *parts in lines:
+                row_tone = _row_tone(tone, label)
+                call = f'<span class="vl-id">{e(call_id)}</span>'
+                # A verified example's label is the lookup, so it reads as text and the pill says verified.
+                if tone == "ok":
+                    what = " ".join(e(part) for part in (label, *parts))
+                    items.append(f'<li class="vl-row vl-{row_tone}">{call}<span class="vl-what">{what}</span>'
+                                 f'<span class="vl-pill">verified</span></li>')
+                else:
+                    what = " ".join(e(part) for part in parts)
+                    items.append(f'<li class="vl-row vl-{row_tone}">{call}<span class="vl-pill">{e(label)}</span>'
+                                 f'<span class="vl-what">{what}</span></li>')
+            hot = " vl-hot" if tone == "bad" else ""
+            out.append(f'<section class="vl-card{hot}"><h2>{e(heading)}</h2><ul class="vl-rows">{"".join(items)}</ul></section>')
+        else:
+            out.append(f'<p class="vl-text">{e(block[1])}</p>')
+    out.append('<p class="vl-next">This looked back at past calls. From now on, the decorator and the worker'
+               ' check every action as it happens.</p>')
+    style = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
+    logo = ('<svg viewBox="0 0 100 100" width="22" height="22" aria-hidden="true">'
+            '<path d="M14 52 L38 74 L80 28" fill="none" stroke="#1F2A44" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>'
+            '<path d="M88.7,9.9 Q90.4,16.7 97.2,18.4 Q90.4,20.1 88.7,26.9 Q87.0,20.1 80.2,18.4 Q87.0,16.7 88.7,9.9Z" fill="#F2A33B"/></svg>')
+    page = "\n".join([
+        '<!doctype html>', '<html lang="en">', '<head>', '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>Verilays report {checked_at:%Y-%m-%d}</title>", f"<style>\n{style}</style>", "</head>", "<body>",
+        '<main class="vl-page">',
+        '<h1>What the agent said it did,<br><span class="vl-accent">checked against the records.</span></h1>',
+        *lead, *out,
+        f'<footer class="vl-foot"><span>verilays lookback · {checked_at:%Y-%m-%d}</span>'
+        f'<span class="vl-brand">{logo}verilays</span></footer>',
+        "</main>", "</body>", "</html>", "",
+    ])
+    return page
+
+
+def _catch_line(verdict):
+    """One catch with no values: the tool, when, what was wrong, and which columns differed."""
+    parts = [verdict.action.tool]
+    when = parse_time(verdict.action.time)
+    if when is not None:
+        parts.append(f"{when.day} {when:%b %H:%M}")
+    if verdict.status == "mismatch":
+        parts.append(verdict.reason or "mismatch")
+        if verdict.diff:
+            parts.append(f"{', '.join(d.column for d in verdict.diff)} differed")
+    elif verdict.status == "missing":
+        parts += ["missing", verdict.reason]
+    if verdict.duplicate_of is not None:
+        parts += ["duplicate", "same record as an earlier call"]
+    return " \u00b7 ".join(parts)
+
+
+def render_brief(verdicts, report_path):
+    """What the command line prints: counts and one line per catch, with none of the calls' or records'
+    values (no names, emails or times as written), and where the full report is.
+    """
+    verdicts = [verdict for verdict in verdicts if not verdict.no_setup]
+    counts = Counter(_column(verdict) for verdict in verdicts)
+    found = ", ".join(f"{counts[column]} {column}" for column in COLUMNS if counts[column])
+    lines = [f"{_counted(verdicts)} checked: {found or 'nothing to check'}."]
+    lines += [_catch_line(verdict) for verdict in verdicts if _needs_attention(verdict)]
+    lines.append(f"Full report, with values: {report_path}")
     return "\n".join(lines)
