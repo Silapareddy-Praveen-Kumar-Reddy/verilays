@@ -15,7 +15,7 @@ from verilays.systems.mysql import VERILAYS_MYSQL_ENV, _connect, _ident
 CHUNK = 1000
 
 
-def read_rows(keys, columns, setup, limiter, connections):
+def read_rows(keys, columns, setup, limiter, connections, since=None):
     """The rows matching any of the keys, each row once."""
     if not setup.table:
         raise LiveError("system mysql needs a table")

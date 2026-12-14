@@ -37,7 +37,7 @@ class ToolSetup:
     # The column with the record's status, and the status a cancelled record has.
     status_column: str | None = None
     cancelled_value: str | None = None
-    # Live check: "postgres"; None checks against the --records file.
+    # Live check: "postgres", "mysql" or "google_calendar"; None checks against the --records file.
     system: str | None = None
     table: str | None = None
     # system postgres: which database, as the worker names it (VERILAYS_POSTGRES_<DB>); None is the default.

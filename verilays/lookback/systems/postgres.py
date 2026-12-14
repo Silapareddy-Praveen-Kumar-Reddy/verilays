@@ -15,7 +15,7 @@ from verilays.systems.postgres import CHECK_TIMEOUT_SECONDS, VERILAYS_POSTGRES_E
 CHUNK = 1000
 
 
-def read_rows(keys, columns, setup, limiter, connections):
+def read_rows(keys, columns, setup, limiter, connections, since=None):
     """The rows matching any of the keys, each row once."""
     if not setup.table:
         raise LiveError("system postgres needs a table")

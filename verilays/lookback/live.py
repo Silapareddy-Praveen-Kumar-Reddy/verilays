@@ -3,8 +3,10 @@
 This file picks what to look up for each tool; lookback/systems/<system>.py reads it. compare.py then judges
 each call against those rows.
 """
+from datetime import timezone
+
 from .compare import _answer_value
-from .normalize import normalize
+from .normalize import normalize, parse_time
 from .rate import RateLimiter
 from .systems import LIVE
 from .types import LiveError
@@ -25,9 +27,10 @@ def read_live(actions, setups, limiter=None):
             try:
                 read_rows = LIVE.get(setup.system)
                 if read_rows is None:
-                    raise LiveError(f"can't read {setup.system} live; use postgres, mysql or a --records file")
+                    raise LiveError(f"can't read {setup.system} live; use postgres, mysql, google_calendar or a --records file")
                 keys, columns = _keys_and_columns(calls, setup)
-                records[tool] = read_rows(keys, columns, setup, limiter, connections)
+                since = _first_call_time(calls)
+                records[tool] = read_rows(keys, columns, setup, limiter, connections, since)
             except LiveError as e:
                 skipped[tool] = str(e)
     finally:
@@ -60,3 +63,13 @@ def _keys_and_columns(calls, setup):
         if column:
             columns.add(column)
     return keys, columns
+
+
+def _first_call_time(calls):
+    """The earliest call's time, UTC when it has no zone; None when no call's time can be read."""
+    times = []
+    for action in calls:
+        moment = parse_time(action.time)
+        if moment is not None:
+            times.append(moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc))
+    return min(times, default=None)
