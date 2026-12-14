@@ -44,10 +44,10 @@ def test_when_everything_passed_the_report_says_so_first():
     report = lookback("verified")
     lines = report.splitlines()
 
-    assert lines[0] == "All 4 checked calls passed."
+    assert lines[0] == "All 4 checked tool calls passed."
     # The calls are out of order in the file; the window is the first and the last.
-    assert lines[1].startswith("4 calls from 2026-11-02T09:00:00Z to 2026-11-02T12:00:00Z, checked at ")
-    assert "No misses in 4 calls: fewer than about 1 in 2 fail." in report
+    assert lines[1].startswith("4 tool calls from 2026-11-02T09:00:00Z to 2026-11-02T12:00:00Z, checked at ")
+    assert "No misses in 4 tool calls: fewer than about 1 in 2 fail." in report
     assert "Verilays only read these files. It never called the agent's tools." in report
     assert "call-4  id=4" not in report  # 2-3 verified examples, not all of them
 
@@ -56,8 +56,8 @@ def test_a_report_with_misses_doesnt_say_all_passed():
     report = lookback("mismatch")
 
     assert "passed" not in report.splitlines()[0]
-    assert report.splitlines()[0].startswith("1 call from 2026-11-02T10:00:00Z to 2026-11-02T10:00:00Z")
-    assert "1 of 1 checked calls need attention (100%)." in report
+    assert report.splitlines()[0].startswith("1 tool call from 2026-11-02T10:00:00Z to 2026-11-02T10:00:00Z")
+    assert "1 of 1 checked tool calls need attention (100%)." in report
     assert "Verilays only read these files. It never called the agent's tools." in report
 
 
@@ -82,7 +82,7 @@ def test_changed_after_the_call_is_ambiguous_and_not_counted_against_the_agent()
             "  (last changed 2026-11-05T08:00:00Z)") in report
     assert "call-2  mismatch  start_time: expected 2026-11-03T12:00:00Z, got 2026-11-03T13:00:00Z" in report
     assert counts(report, "receptionist") == [0, 2, 0, 0, 1, 0]
-    assert "2 of 2 checked calls need attention (100%)" in report
+    assert "2 of 2 checked tool calls need attention (100%)" in report
 
 
 def test_the_agents_own_write_just_after_the_call_is_not_a_later_change():
@@ -118,7 +118,7 @@ def test_a_cancel_we_cant_date_is_not_blamed_on_the_agent():
     # call-3's record is cancelled with no last-changed time: it may have been cancelled after the call.
     assert "call-3  cancelled (we can't tell when)" in report
     assert "call-3  mismatch" not in report
-    assert "1 of 1 checked calls need attention (100%)." in report
+    assert "1 of 1 checked tool calls need attention (100%)." in report
 
 
 def test_no_id_in_the_answer_is_unchecked_not_verified():
@@ -126,7 +126,7 @@ def test_no_id_in_the_answer_is_unchecked_not_verified():
 
     assert "Couldn't check\ncall-1  no id in the answer (booking_id)" in report
     assert counts(report, "receptionist") == [0, 0, 0, 0, 0, 1]
-    assert "No call could be checked." in report
+    assert "No tool call could be checked." in report
 
 
 def test_an_unreadable_result_is_unchecked():
@@ -149,7 +149,7 @@ def test_two_calls_that_resolve_to_the_same_record_are_a_duplicate():
     assert "call-2  duplicate  same record as call-1 (id=7)" in report
     # An update of the booking a create made is the normal flow, not a duplicate.
     assert "call-3  duplicate" not in report
-    assert "1 of 3 checked calls need attention (33%)" in report
+    assert "1 of 3 checked tool calls need attention (33%)" in report
     # call-2's record matches, but it's counted as a duplicate, not as verified.
     assert counts(report, "receptionist") == [2, 0, 0, 1, 0, 0]
 
@@ -177,7 +177,7 @@ def test_a_duplicate_counts_toward_the_rate_whatever_its_status():
 
     # Both calls' record changed after them (ambiguous); call-2 is still a second create of it.
     assert "call-2  duplicate  same record as call-1 (id=7)" in report
-    assert "1 of 1 checked calls need attention (100%)." in report
+    assert "1 of 1 checked tool calls need attention (100%)." in report
 
 
 def test_tools_without_a_check_are_listed_once_and_left_out_of_the_counts():
@@ -186,8 +186,8 @@ def test_tools_without_a_check_are_listed_once_and_left_out_of_the_counts():
     assert "Not checked (no setup for these tools): check_availability \u00d73, get_slots \u00d71" in report
     assert "Couldn't check" not in report
     assert counts(report, "receptionist") == [1, 0, 0, 0, 0, 0]
-    assert report.splitlines()[0] == "The checked call passed."
-    assert "No misses in 1 calls" in report
+    assert report.splitlines()[0] == "The checked tool call passed."
+    assert "No misses in 1 tool calls" in report
 
 
 def test_printed_values_are_trimmed():
@@ -241,7 +241,7 @@ def test_a_cancel_tool_that_cancelled_is_verified():
     report = lookback("cancel_tool")
 
     # The calendar writes CANCELLED and the setup says cancelled: one status, and it's what the call asked for.
-    assert report.splitlines()[0] == "The checked call passed."
+    assert report.splitlines()[0] == "The checked tool call passed."
 
 
 def test_two_calls_for_one_time_written_in_two_timezones_are_a_duplicate():
@@ -270,3 +270,13 @@ def test_sunrise_dental_gives_the_verdicts_its_readme_lists():
         "tc_07a": ("verified", "", None),
         "tc_08a": ("verified", "", None),
     }
+
+
+def test_the_first_line_counts_tool_calls_and_the_calls_they_came_in():
+    folder = Path(__file__).parents[2] / "examples" / "lookback"
+    result = CliRunner().invoke(main, ["lookback", "--actions", str(folder / "calls.json"),
+                                       "--records", str(folder / "calendar.ics"),
+                                       "--setup", str(folder / "setup.yaml")])
+
+    # 12 tool calls in Sunrise's 8 phone calls; the 3 check_availability calls have no setup.
+    assert result.output.startswith("9 tool calls in 8 calls from ")

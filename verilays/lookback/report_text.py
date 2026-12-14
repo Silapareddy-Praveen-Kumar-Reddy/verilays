@@ -86,10 +86,10 @@ def _example_line(verdict):
 def _sample_sentence(attention, judged):
     """How often the agent's calls fail, from k misses in n calls; with none, the rule of three's bound."""
     if not judged:
-        return "No call could be checked."
+        return "No tool call could be checked."
     if attention:
-        return f"{attention} of {judged} checked calls need attention ({100 * attention / judged:.0f}%)."
-    return f"No misses in {judged} calls: fewer than about 1 in {math.ceil(judged / 3)} fail."
+        return f"{attention} of {judged} checked tool calls need attention ({100 * attention / judged:.0f}%)."
+    return f"No misses in {judged} tool calls: fewer than about 1 in {math.ceil(judged / 3)} fail."
 
 
 def _plural(n, word):
@@ -97,11 +97,16 @@ def _plural(n, word):
 
 
 def _window(verdicts, checked_at):
+    """What was counted and when: tool calls, and the platform's calls they came in when the export names them."""
     checked = f"checked at {checked_at:%Y-%m-%d %H:%M} UTC"
     if not verdicts:
-        return f"No calls, {checked}."
+        return f"No tool calls, {checked}."
+    counted = _plural(len(verdicts), "tool call")
+    calls = {verdict.action.trace_id for verdict in verdicts if verdict.action.trace_id}
+    if calls:
+        counted += f" in {_plural(len(calls), 'call')}"
     by_time = sorted((v.action for v in verdicts), key=time_order)
-    return f"{_plural(len(verdicts), 'call')} from {by_time[0].time} to {by_time[-1].time}, {checked}."
+    return f"{counted} from {by_time[0].time} to {by_time[-1].time}, {checked}."
 
 
 def _not_checked(skipped):
@@ -122,8 +127,8 @@ def blocks(verdicts, checked_at, pulled=None):
     verdicts = [verdict for verdict in verdicts if not verdict.no_setup]
     lead = []
     if verdicts and all(v.status == "verified" and not _needs_attention(v) for v in verdicts):
-        lead.append("The checked call passed." if len(verdicts) == 1
-                    else f"All {len(verdicts)} checked calls passed.")
+        lead.append("The checked tool call passed." if len(verdicts) == 1
+                    else f"All {len(verdicts)} checked tool calls passed.")
     if pulled is not None:
         lead.append(pulled.summary())
     lead.append(_window(verdicts, checked_at))

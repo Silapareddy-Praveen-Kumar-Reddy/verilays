@@ -112,7 +112,7 @@ def test_a_google_calendar_export_checks_end_to_end():
     assert "c1  id=abc123  start=2026-12-02T10:00:00+02:00  attendee_emails=clinic@sunrise.com, dana@example.com" in report
     assert "c2  cancelled later" in report
     assert "c3  missing  not found" in report
-    assert "1 of 2 checked calls need attention (50%)." in report
+    assert "1 of 2 checked tool calls need attention (50%)." in report
 
 
 def test_the_setup_guess_finds_google_event_ids():
@@ -140,14 +140,14 @@ def test_an_argument_named_like_a_reserved_column_stays_an_argument():
 
     # start_time is the booking's time and name the patient's, not the call's time and tool.
     assert "call-1  mismatch  start_time: expected 2026-11-03T10:00:00Z, got 2026-11-03T11:00:00Z" in report
-    assert report.splitlines()[0].startswith("1 call from 2026-11-02T10:00:00Z")
+    assert report.splitlines()[0].startswith("1 tool call from 2026-11-02T10:00:00Z")
 
 
 def test_the_setup_can_name_the_actions_tables_own_columns():
     folder = CASES / "columns_override"
     report = _lookback(folder / "actions.csv", folder / "records.csv", folder / "setup.yaml")
 
-    assert report.splitlines()[0] == "The checked call passed."
+    assert report.splitlines()[0] == "The checked tool call passed."
     assert "s-1  id=1" in report
 
 
