@@ -14,6 +14,8 @@ dependencies = [
     "google-api-python-client>=2.202.0",
     "google-auth>=2.63.1",
     "stripe>=11",
+    # `verilays lookback` reads its setup from a YAML file.
+    "pyyaml>=6",
 ]
 
 [project.optional-dependencies]
@@ -25,6 +27,8 @@ otel = ["opentelemetry-sdk>=1.45.2", "opentelemetry-exporter-otlp-proto-http>=1.
 mcp = ["mcp>=2.3"]
 # verilays.langgraph.Summary(): the check_now note before each model call in a LangGraph agent.
 langgraph = ["langchain>=1"]
+# `verilays lookback` reading .xlsx actions or records.
+excel = ["openpyxl>=3.1"]
 
 [project.scripts]
 verilays = "verilays.cli:main"
@@ -32,6 +36,7 @@ verilays = "verilays.cli:main"
 [dependency-groups]
 dev = [
     "langchain>=1",
+    "openpyxl>=3.1",
     "opentelemetry-exporter-otlp-proto-http>=1.45.2",
     "opentelemetry-sdk>=1.45.2",
     "pytest>=8",
