@@ -101,3 +101,14 @@ def test_an_unknown_table_skips_the_tool(table):
 
     assert records == {}
     assert set(skipped) == {"create_booking"}
+
+
+def test_url_env_reads_the_database_from_the_agents_own_variable(table, monkeypatch):
+    monkeypatch.delenv("VERILAYS_MYSQL")
+    monkeypatch.setenv("DATABASE_URL", MYSQL_DSN)
+    setups = read_setup(MYSQL_SETUP.replace("    table:", "    url_env: DATABASE_URL\n    table:"))
+
+    records, skipped = read_live(booking_calls(1), setups, CountingLimiter())
+
+    assert skipped == {}
+    assert [row["id"] for row in records["create_booking"]] == [1]

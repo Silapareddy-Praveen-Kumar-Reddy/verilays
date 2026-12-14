@@ -16,14 +16,15 @@
                                                # the id comes only from the answer, no when it's an argument
         system: postgres                       # optional, postgres, mysql or google_calendar: read the records live instead of from --records,
         table: bookings                        # read-only, in one query per tool, with the worker's
-        db: clinic                             # variables (VERILAYS_POSTGRES_CLINIC, VERILAYS_MYSQL_CLINIC)
+        db: clinic                             # variables (VERILAYS_POSTGRES_CLINIC, VERILAYS_MYSQL_CLINIC),
+                                               # or url_env: DATABASE_URL, the variable the agent already has
 """
 import yaml
 
 from .csv_io import FileError
 from .types import ToolSetup
 
-KEYS = {"system", "table", "db", "lookup_field", "fields_to_compare", "expected", "find_by_fields",
+KEYS = {"system", "table", "db", "url_env", "lookup_field", "fields_to_compare", "expected", "find_by_fields",
         "last_changed", "status_column", "cancelled_value", "one_record_per_call"}
 
 
@@ -82,6 +83,11 @@ def read_setup(text):
             raise FileError(f"tool {name}: needs a lookup_field or fields_to_compare")
         if config.get("one_record_per_call") not in (None, True, False):
             raise FileError(f"tool {name}: one_record_per_call must be true or false")
+        if config.get("db") is not None and config.get("url_env") is not None:
+            raise FileError(f"tool {name}: set db or url_env, not both")
+        # A URL here would put its password in the setup file.
+        if "://" in str(config.get("url_env", "")):
+            raise FileError(f"tool {name}: url_env is the variable's name, like DATABASE_URL, not the URL")
         if (config.get("status_column") is None) != (config.get("cancelled_value") is None):
             raise FileError(f"tool {name}: set status_column and cancelled_value together")
         tools[str(name)] = ToolSetup(lookup_field=lookup, fields_to_compare=compare,
@@ -93,5 +99,6 @@ def read_setup(text):
                                      system=config.get("system"),
                                      table=config.get("table"),
                                      db=config.get("db"),
+                                     url_env=config.get("url_env"),
                                      one_record_per_call=config.get("one_record_per_call"))
     return tools

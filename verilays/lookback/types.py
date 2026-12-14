@@ -42,6 +42,8 @@ class ToolSetup:
     table: str | None = None
     # system postgres: which database, as the worker names it (VERILAYS_POSTGRES_<DB>); None is the default.
     db: str | None = None
+    # system postgres or mysql: the variable holding the database URL, like DATABASE_URL, in place of db.
+    url_env: str | None = None
     # Whether each call of this tool makes its own record, so two calls on one record are a duplicate.
     # None decides from the call: yes when the record's id comes only from the tool's answer (a create),
     # or the record is found by fields; no when the id is one of the arguments (an update or a cancel).

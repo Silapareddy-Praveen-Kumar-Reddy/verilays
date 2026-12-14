@@ -20,7 +20,7 @@ def read_rows(keys, columns, setup, limiter, connections, since=None):
     if not setup.table:
         raise LiveError("system mysql needs a table")
     column_list = ", ".join(_ident(c) for c in sorted(columns))
-    conn = _connection(setup.db, connections)
+    conn = _connection(setup.db, connections, setup.url_env)
     # MySQL has no ctid to tell rows apart. A row found both by id and by fields comes back once per lookup,
     # so each lookup's rows are counted, and | keeps the larger count: two identical rows stay two.
     rows = Counter()
@@ -52,10 +52,12 @@ def read_rows(keys, columns, setup, limiter, connections, since=None):
     return [dict(row_values) for row_values in rows.elements()]
 
 
-def _connection(db, connections):
+def _connection(db, connections, url_env=None):
     """One read-only connection per database for the whole run."""
     env = VERILAYS_MYSQL_ENV
-    if db is not None:
+    if url_env is not None:
+        env = url_env
+    elif db is not None:
         db_name = str(db).upper()
         env = f"{VERILAYS_MYSQL_ENV}_{db_name}"
     if env not in os.environ:

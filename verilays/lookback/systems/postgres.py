@@ -20,7 +20,7 @@ def read_rows(keys, columns, setup, limiter, connections, since=None):
     if not setup.table:
         raise LiveError("system postgres needs a table")
     column_list = sql.SQL(", ").join(sql.Identifier(c) for c in sorted(columns))
-    conn = _connect(setup.db, connections)
+    conn = _connect(setup.db, connections, setup.url_env)
     rows = {}
     for lookup_columns, values in keys.items():
         values = sorted(values)
@@ -49,10 +49,12 @@ def read_rows(keys, columns, setup, limiter, connections, since=None):
     return list(rows.values())
 
 
-def _connect(db, connections):
+def _connect(db, connections, url_env=None):
     """One read-only connection per database for the whole run."""
     env = VERILAYS_POSTGRES_ENV
-    if db is not None:
+    if url_env is not None:
+        env = url_env
+    elif db is not None:
         db_name = str(db).upper()
         env = f"{VERILAYS_POSTGRES_ENV}_{db_name}"
     if env not in os.environ:
