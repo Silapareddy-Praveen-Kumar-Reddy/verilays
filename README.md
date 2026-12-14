@@ -19,7 +19,7 @@ docker compose run --build --rm demo
 pip install verilays
 ```
 
-[Run it on your servers](#run-it-on-your-servers) · [Use it on your agent](#use-it-on-your-agent) · [How it works](#how-it-works) · [Statuses](#statuses) · [What's next](#whats-next) · [Demo](#demo)
+[Run it on your servers](#run-it-on-your-servers) · [Use it on your agent](#use-it-on-your-agent) · [Check your agent's last 7 days](#check-your-agents-last-7-days) · [How it works](#how-it-works) · [Statuses](#statuses) · [What's next](#whats-next) · [Demo](#demo)
 
 Your agent tells a customer "you're booked for Tuesday at 10:00". The tool returned success, the trace looks fine, and nothing reached the database. Or it landed at 11:00. Or it landed twice. Verilays records what each tool claimed, reads the record back from your own database, and tells you which of these happened.
 
@@ -306,6 +306,20 @@ Its tool `summary` gives each tool's counts: what needs attention by status, how
 `uvx` reuses the version it installed first. To update to the newest release, run `uvx --refresh --from "verilays[mcp]" verilays mcp` once.
 
 The server runs on your machine over stdio, with no port, and opens the action store read-only. A read-only database user is still a good idea.
+
+## Check your agent's last 7 days
+
+No decorator needed. Add the skill, then, in your agent's folder, ask Claude Code or Cursor:
+
+```
+npx skills add yinoni/verilays
+```
+
+> Check what my agent did in the last 7 days.
+
+It finds what the agent said it did (Retell, Vapi or Langfuse with your own key, an exported file, or the agent's own tool-call log), shows you how each call matches a record, and after your yes runs `uvx verilays lookback`. Each call is checked read-only against the record as it is now. The chat gets only counts and the calls that went wrong, with no values. The full report, with values, is `verilays-report-<date>.html` in that folder. Nothing is sent to us.
+
+To run it by hand on an example, see [examples/lookback](examples/lookback/README.md).
 
 ## How it works
 

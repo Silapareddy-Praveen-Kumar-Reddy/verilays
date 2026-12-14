@@ -40,6 +40,7 @@ Where things live:
 - `verilays/worker.py`: the check loop.
 - `verilays/store.py`: the action store table. `verilays/report.py`: `verilays report`.
 - `verilays/otel.py`: the `verilays.check` span sent for each final verdict, and the exporter chosen from env vars. `verilays/platforms.py`: the Langfuse score.
+- `verilays/lookback/`: `verilays lookback`, which checks past tool calls against the records as they are now. `load.py` reads the calls, `pull.py` pulls them from Retell, Vapi or Langfuse, `live.py` and `lookback/systems/` read the records live, `compare.py` judges, and `report_text.py` writes the summary and the HTML report.
 - `docs/features/v0-sdk/design.md`: the design, including statuses and deadlines.
 
 Rules every change keeps:
