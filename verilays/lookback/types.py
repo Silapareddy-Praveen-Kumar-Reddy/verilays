@@ -79,3 +79,7 @@ class Verdict:
     record_key: tuple | None = None
     # True when the setup has no check for this tool: listed once, left out of the counts.
     no_setup: bool = False
+
+
+class LiveError(Exception):
+    """A tool's records can't be read (unset variable, unknown table, database down); the message says why."""

@@ -7,7 +7,8 @@ from psycopg.rows import dict_row
 from tests.conftest import DSN
 from verilays.cli import main
 from verilays.lookback import Action, load_actions, read_setup, run_lookback
-from verilays.lookback.live import _connect, read_live
+from verilays.lookback.live import read_live
+from verilays.lookback.systems.postgres import _connect
 
 ACTIONS = """call_id,time,agent,tool,result,start_time,email
 call-1,2026-11-02T10:00:00Z,receptionist,create_booking,"{""booking_id"": 1}",2026-11-03T10:00:00Z,dana@example.com
