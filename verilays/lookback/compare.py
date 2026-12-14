@@ -175,8 +175,14 @@ def fetch_failed(action):
     return Verdict(action, "unchecked", f"couldn't fetch the call: {action.fetch_error}")
 
 
-def run_lookback(actions, records, setups):
-    """One Verdict per action, in the actions' order."""
+def run_lookback(actions, records, setups, live_records=None, skipped=None):
+    """One Verdict per action, in the actions' order.
+
+    live_records: {tool: its records read live}, used instead of `records` for that tool.
+    skipped: {tool: why its records couldn't be read}; its calls are unchecked with that reason.
+    """
+    live_records = live_records or {}
+    skipped = skipped or {}
     verdicts = []
     for action in actions:
         setup = setups.get(action.tool)
@@ -185,7 +191,10 @@ def run_lookback(actions, records, setups):
         elif setup is None:
             verdicts.append(Verdict(action, "unchecked", f"the setup has no check for {action.tool}",
                                     no_setup=True))
+        elif action.tool in skipped:
+            verdicts.append(Verdict(action, "unchecked", skipped[action.tool]))
         else:
-            verdicts.append(check_action(action, setup, records))
+            tool_records = live_records.get(action.tool, records)
+            verdicts.append(check_action(action, setup, tool_records))
     mark_duplicates(verdicts)
     return verdicts

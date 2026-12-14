@@ -124,8 +124,9 @@ def skill(claude):
                    " VAPI_API_KEY or LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY.")
 @click.option("--since", help="With --from: start later than 7 days ago, e.g. 2d or 2026-12-10.")
 @click.option("--until", help="With --from: end before now, e.g. 1d or 2026-12-12.")
-@click.option("--records", "records_path", required=True, type=click.Path(exists=True, dir_okay=False),
-              help="Records as they are now: CSV/Excel, JSON, or a Google Calendar .ics export.")
+@click.option("--records", "records_path", type=click.Path(exists=True, dir_okay=False),
+              help="Records as they are now: CSV/Excel, JSON, or a Google Calendar .ics export."
+                   " Not needed when every tool's setup names a system to read live.")
 @click.option("--setup", "setup_path", type=click.Path(exists=True, dir_okay=False),
               help="YAML: how each tool's calls are checked. Without it, prints the tools found and a draft setup.")
 def lookback(actions_path, platform, since, until, records_path, setup_path):
@@ -133,6 +134,7 @@ def lookback(actions_path, platform, since, until, records_path, setup_path):
     import datetime
 
     from verilays import lookback as core
+    from verilays.lookback.live import read_live
     from verilays.lookback.pull import PullError, pull
 
     if (actions_path is None) == (platform is None):
@@ -150,14 +152,23 @@ def lookback(actions_path, platform, since, until, records_path, setup_path):
             actions = pulled.actions
         else:
             actions = core.load_actions(actions_path, columns=columns)
-        records = core.load_records(records_path)
         if setup_text is None:
+            if records_path is None:
+                raise click.UsageError("give --records FILE, or a --setup that reads the records live")
+            records = core.load_records(records_path)
             click.echo(core.render_draft(actions, records))
             return
         setups = core.read_setup(setup_text)
+        from_file = sorted(name for name, setup in setups.items() if setup.system is None)
+        if from_file and records_path is None:
+            raise click.UsageError(f"give --records FILE for {', '.join(from_file)}, or a system to read live")
+        records = core.load_records(records_path) if records_path is not None else []
     except (core.FileError, PullError) as e:
         raise click.ClickException(str(e))
 
-    verdicts = core.run_lookback(actions, records, setups)
+    live_records, skipped = read_live(actions, setups)
+    for tool, reason in skipped.items():
+        click.echo(f"warning: {tool} not checked: {reason}", err=True)
+    verdicts = core.run_lookback(actions, records, setups, live_records, skipped)
     checked_at = datetime.datetime.now(datetime.timezone.utc)
     click.echo(core.render(verdicts, checked_at, pulled=pulled))

@@ -14,9 +14,9 @@
         cancelled_value: cancelled             # ...and the value it has then
         one_record_per_call: true              # two calls on one record are a duplicate. Default: yes when
                                                # the id comes only from the answer, no when it's an argument
-        system: postgres                       # optional, look the records up live instead of a file:
-        table: bookings                        # postgres (table, db) or google_calendar; read-only,
-        db: clinic                             # with the worker's variables (VERILAYS_POSTGRES_CLINIC)
+        system: postgres                       # optional, read the records live instead of from --records:
+        table: bookings                        # read-only, in one query per tool, with the worker's
+        db: clinic                             # variables (VERILAYS_POSTGRES_CLINIC)
 """
 import yaml
 
