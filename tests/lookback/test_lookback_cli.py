@@ -4,23 +4,34 @@ a records CSV and a setup YAML.
 The actions CSV has call_id, time, agent, tool and result (the tool's answer as a JSON object); every
 other column is one of the tool's arguments. The records CSV is the system's records, one per row.
 """
+import html
+import json
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 from click.testing import CliRunner
 
 from verilays.cli import main
-from verilays.lookback import load_actions, load_records, read_setup, run_lookback
+from verilays.lookback import load_actions, load_records, read_columns, read_setup, render, run_lookback
 
 CASES = Path(__file__).parent / "cases"
+SUNRISE = Path(__file__).parents[2] / "examples" / "lookback"
 
 
 def lookback(case, setup="setup.yaml"):
+    """The case's report as text: what the command writes to its report file, as lines rather than HTML."""
     folder = CASES / case
-    result = CliRunner().invoke(main, ["lookback", "--actions", str(folder / "actions.csv"),
-                                       "--records", str(folder / "records.csv"),
-                                       "--setup", str(folder / setup)])
-    assert result.exit_code == 0, result.output
-    return result.output
+    setup_text = (folder / setup).read_text()
+    actions = load_actions(folder / "actions.csv", columns=read_columns(setup_text))
+    verdicts = run_lookback(actions, load_records(folder / "records.csv"), read_setup(setup_text))
+    return render(verdicts, datetime.now(timezone.utc))
+
+
+def lookback_sunrise():
+    return CliRunner().invoke(main, ["lookback", "--actions", str(SUNRISE / "calls.json"),
+                                     "--records", str(SUNRISE / "calendar.ics"),
+                                     "--setup", str(SUNRISE / "setup.yaml")])
 
 
 def counts(report, agent):
@@ -273,10 +284,49 @@ def test_sunrise_dental_gives_the_verdicts_its_readme_lists():
 
 
 def test_the_first_line_counts_tool_calls_and_the_calls_they_came_in():
-    folder = Path(__file__).parents[2] / "examples" / "lookback"
-    result = CliRunner().invoke(main, ["lookback", "--actions", str(folder / "calls.json"),
-                                       "--records", str(folder / "calendar.ics"),
-                                       "--setup", str(folder / "setup.yaml")])
+    result = lookback_sunrise()
 
     # 12 tool calls in Sunrise's 8 phone calls; the 3 check_availability calls have no setup.
-    assert result.output.startswith("9 tool calls in 8 calls from ")
+    assert result.output.startswith("9 tool calls in 8 calls checked: ")
+
+
+def _strings(value):
+    """Every string inside a JSON value or a record, keys left out."""
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def test_standard_output_has_none_of_the_calls_or_records_values():
+    result = lookback_sunrise()
+
+    # The call ids aren't the patients', but they come from calls.json too, so they stay out of the output.
+    calls = json.loads((SUNRISE / "calls.json").read_text())
+    records = load_records(SUNRISE / "calendar.ics")
+    values = {value.strip() for value in [*_strings(calls), *_strings(records)] if len(value.strip()) > 3}
+    tools = {action.tool for action in load_actions(SUNRISE / "calls.json")}
+    leaked = [value for value in values - tools if value in result.output]
+    assert result.exit_code == 0, result.output
+    assert leaked == []
+    assert "create_booking · 7 Dec 16:20 · mismatch · start differed" in result.output.splitlines()
+
+
+def test_the_report_file_holds_every_line_of_the_text_report_and_opens_on_its_own():
+    result = lookback_sunrise()
+
+    [path] = Path.cwd().glob("verilays-report-*.html")
+    page = path.read_text()
+    page_text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
+    text = render(run_lookback(load_actions(SUNRISE / "calls.json"), load_records(SUNRISE / "calendar.ics"),
+                               read_setup((SUNRISE / "setup.yaml").read_text())), datetime.now(timezone.utc))
+    # The command checked a moment earlier, so the minute in "checked at" may differ.
+    lines = [" ".join(line.split(", checked at")[0].split()) for line in text.splitlines() if line.strip()]
+    missing = [line for line in lines if line not in page_text]
+    assert str(path) in result.output
+    assert missing == []
+    assert not re.search(r"<script|<link|src=|@import", page)

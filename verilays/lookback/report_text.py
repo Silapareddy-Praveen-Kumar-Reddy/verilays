@@ -1,6 +1,9 @@
-"""The look-back report as plain text, built from one list of blocks."""
+"""The look-back report as plain text and as an HTML page, both built from one list of blocks, and a brief
+without values for the command line."""
+import html
 import math
 from collections import Counter
+from pathlib import Path
 
 from .compare import time_order
 from .normalize import parse_time
@@ -96,17 +99,21 @@ def _plural(n, word):
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
-def _window(verdicts, checked_at):
-    """What was counted and when: tool calls, and the platform's calls they came in when the export names them."""
-    checked = f"checked at {checked_at:%Y-%m-%d %H:%M} UTC"
-    if not verdicts:
-        return f"No tool calls, {checked}."
+def _counted(verdicts):
+    """What was counted: tool calls, and the platform's calls they came in when the export names them."""
     counted = _plural(len(verdicts), "tool call")
     calls = {verdict.action.trace_id for verdict in verdicts if verdict.action.trace_id}
     if calls:
         counted += f" in {_plural(len(calls), 'call')}"
+    return counted
+
+
+def _window(verdicts, checked_at):
+    checked = f"checked at {checked_at:%Y-%m-%d %H:%M} UTC"
+    if not verdicts:
+        return f"No tool calls, {checked}."
     by_time = sorted((v.action for v in verdicts), key=time_order)
-    return f"{counted} from {by_time[0].time} to {by_time[-1].time}, {checked}."
+    return f"{_counted(verdicts)} from {by_time[0].time} to {by_time[-1].time}, {checked}."
 
 
 def _not_checked(skipped):
@@ -175,4 +182,71 @@ def render(verdicts, checked_at, pulled=None):
             lines += ["", block[1], *("  ".join(parts) for parts in block[2])]
         else:
             lines += ["", block[1]]
+    return "\n".join(lines)
+
+
+def render_html(verdicts, checked_at, pulled=None):
+    """The same report as a page that opens on its own: every sentence and line of the text, with headings,
+    a table and one list item per call, and the styles inline.
+    """
+    e = html.escape
+    out = []
+    for block in blocks(verdicts, checked_at, pulled=pulled):
+        kind = block[0]
+        if kind == "lead":
+            out += [f'<p class="vl-lead">{e(sentence)}</p>' for sentence in block[1]]
+        elif kind == "table":
+            head = "".join(f"<th>{e(name)}</th>" for name in ("agent", *COLUMNS))
+            rows = []
+            for agent, *counts in block[2]:
+                cells = "".join(f'<td data-label="{column}">{n}</td>' for column, n in zip(COLUMNS, counts))
+                rows.append(f"<tr><th>{e(agent)}</th>{cells}</tr>")
+            out.append(f'<h3>{e(block[1])}</h3><div class="vl-scroll"><table class="vl-table">'
+                       f"<thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>")
+        elif kind == "lines":
+            items = []
+            for call_id, label, *parts in block[2]:
+                rest = "".join(f" <span>{e(part)}</span>" for part in parts)
+                items.append(f'<li><span class="vl-id">{e(call_id)}</span> <span class="vl-label">{e(label)}</span>{rest}</li>')
+            out.append(f'<h3><span class="vl-dot vl-{block[3]}" aria-hidden="true"></span>{e(block[1])}</h3>'
+                       f'<ul class="vl-calls">{"".join(items)}</ul>')
+        else:
+            out.append(f'<p class="vl-text">{e(block[1])}</p>')
+    out.append('<p class="vl-next">This looked back at past calls. From now on, the decorator and the worker'
+               ' check every action as it happens.</p>')
+    style = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
+    body = "\n".join(out)
+    return (f'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            f"<title>Verilays report {checked_at:%Y-%m-%d}</title>\n<style>\n{style}</style>\n</head>\n"
+            f'<body>\n<main class="wrap">\n<h1>Verilays look-back report</h1>\n{body}\n</main>\n</body>\n</html>\n')
+
+
+def _catch_line(verdict):
+    """One catch with no values: the tool, when, what was wrong, and which columns differed."""
+    parts = [verdict.action.tool]
+    when = parse_time(verdict.action.time)
+    if when is not None:
+        parts.append(f"{when.day} {when:%b %H:%M}")
+    if verdict.status == "mismatch":
+        parts.append(verdict.reason or "mismatch")
+        if verdict.diff:
+            parts.append(f"{', '.join(d.column for d in verdict.diff)} differed")
+    elif verdict.status == "missing":
+        parts += ["missing", verdict.reason]
+    if verdict.duplicate_of is not None:
+        parts += ["duplicate", "same record as an earlier call"]
+    return " \u00b7 ".join(parts)
+
+
+def render_brief(verdicts, report_path):
+    """What the command line prints: counts and one line per catch, with none of the calls' or records'
+    values (no names, emails or times as written), and where the full report is.
+    """
+    verdicts = [verdict for verdict in verdicts if not verdict.no_setup]
+    counts = Counter(_column(verdict) for verdict in verdicts)
+    found = ", ".join(f"{counts[column]} {column}" for column in COLUMNS if counts[column])
+    lines = [f"{_counted(verdicts)} checked: {found or 'nothing to check'}."]
+    lines += [_catch_line(verdict) for verdict in verdicts if _needs_attention(verdict)]
+    lines.append(f"Full report, with values: {report_path}")
     return "\n".join(lines)

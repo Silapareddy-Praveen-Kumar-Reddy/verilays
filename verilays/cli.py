@@ -172,4 +172,10 @@ def lookback(actions_path, platform, since, until, records_path, setup_path):
         click.echo(f"warning: {tool} not checked: {reason}", err=True)
     verdicts = core.run_lookback(actions, records, setups, live_records, skipped)
     checked_at = datetime.datetime.now(datetime.timezone.utc)
-    click.echo(core.render(verdicts, checked_at, pulled=pulled))
+    # The full report, with values, goes to a file; standard output, which an AI assistant may read, gets none.
+    report_path = Path.cwd() / f"verilays-report-{checked_at:%Y-%m-%d}.html"
+    try:
+        report_path.write_text(core.render_html(verdicts, checked_at, pulled=pulled), encoding="utf-8")
+    except OSError as e:
+        raise click.ClickException(f"couldn't write the report to {report_path}: {e.strerror}")
+    click.echo(core.render_brief(verdicts, report_path))

@@ -1,11 +1,12 @@
 """Each actions/records format produces the same Action/records table as the generic CSV planted cases."""
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
 from verilays.cli import main
-from verilays.lookback import load_actions, load_records, run_lookback, read_setup
+from verilays.lookback import load_actions, load_records, read_columns, read_setup, render, run_lookback
 from verilays.lookback.guess import draft_setup, summarize_tools
 
 CASES = Path(__file__).parent / "cases"
@@ -73,12 +74,15 @@ def test_excel_planted_mismatch_matches_generic_csv_verdict():
 
 
 def _lookback(actions, records, setup=None):
-    args = ["lookback", "--actions", str(actions), "--records", str(records)]
-    if setup is not None:
-        args += ["--setup", str(setup)]
-    result = CliRunner().invoke(main, args)
-    assert result.exit_code == 0, result.output
-    return result.output
+    """The draft setup the command prints without a setup; with one, the report as text."""
+    if setup is None:
+        result = CliRunner().invoke(main, ["lookback", "--actions", str(actions), "--records", str(records)])
+        assert result.exit_code == 0, result.output
+        return result.output
+    setup_text = setup.read_text()
+    loaded = load_actions(actions, columns=read_columns(setup_text))
+    verdicts = run_lookback(loaded, load_records(records), read_setup(setup_text))
+    return render(verdicts, datetime.now(timezone.utc))
 
 
 CALENDAR = FORMATS / "calendar"

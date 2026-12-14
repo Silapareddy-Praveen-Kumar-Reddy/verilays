@@ -90,7 +90,7 @@ def test_lookback_from_a_platform_prints_the_report(fake):
     result = run("--from", "vapi", *CHECK)
 
     assert result.exit_code == 0, result.output
-    assert "tc_04a  missing" in result.output
+    assert "missing · not found" in result.output
 
 
 def test_a_refused_key_stops_and_names_the_variable_not_the_value(fake, monkeypatch):

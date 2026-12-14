@@ -47,7 +47,19 @@ The draft should look up `create_booking` by `id: event_id`, and compare `start`
 uv run verilays lookback --actions examples/lookback/calls.json --records examples/lookback/calendar.ics --setup examples/lookback/setup.yaml
 ```
 
-You should see this (only the "checked at" time differs):
+It prints counts and one line per catch, with no names, emails or times from the files, so it's safe for an
+AI assistant to read:
+
+```
+9 tool calls in 8 calls checked: 4 verified, 1 mismatch, 1 missing, 1 duplicate, 2 ambiguous.
+create_booking · 7 Dec 16:20 · mismatch · start differed
+create_booking · 8 Dec 09:05 · missing · not found
+create_booking · 8 Dec 11:45 · duplicate · same record as an earlier call
+Full report, with values: /…/verilays-report-2026-12-14.html
+```
+
+The full report is that file, in the folder you ran the command from. Open it in a browser. It says this
+(only the "checked at" time differs):
 
 ```
 9 tool calls in 8 calls from 2026-12-07T14:02:00Z to 2026-12-08T14:15:00Z, checked at 2026-12-04 11:14 UTC.
