@@ -185,41 +185,69 @@ def render(verdicts, checked_at, pulled=None):
     return "\n".join(lines)
 
 
+def _row_tone(section_tone, label):
+    """A row's color: green only for verified, orange only for a mismatch, red for missing and duplicate."""
+    if section_tone == "bad":
+        return "missing" if label in ("missing", "duplicate") else "mismatch"
+    return {"ok": "verified"}.get(section_tone, "muted")
+
+
 def render_html(verdicts, checked_at, pulled=None):
-    """The same report as a page that opens on its own: every sentence and line of the text, with headings,
-    a table and one list item per call, and the styles inline.
+    """The same report as a page that opens on its own: every sentence and line of the text, with the
+    table and one row per call in cards, and the styles inline.
     """
     e = html.escape
-    out = []
+    lead, out = [], []
     for block in blocks(verdicts, checked_at, pulled=pulled):
         kind = block[0]
         if kind == "lead":
-            out += [f'<p class="vl-lead">{e(sentence)}</p>' for sentence in block[1]]
+            lead += [f'<p class="vl-sub">{e(sentence)}</p>' for sentence in block[1]]
         elif kind == "table":
             head = "".join(f"<th>{e(name)}</th>" for name in ("agent", *COLUMNS))
             rows = []
             for agent, *counts in block[2]:
-                cells = "".join(f'<td data-label="{column}">{n}</td>' for column, n in zip(COLUMNS, counts))
+                cells = "".join(f'<td class="{"vl-n-" + column if n else "vl-zero"}" data-label="{column}">{n}</td>'
+                                for column, n in zip(COLUMNS, counts))
                 rows.append(f"<tr><th>{e(agent)}</th>{cells}</tr>")
-            out.append(f'<h3>{e(block[1])}</h3><div class="vl-scroll"><table class="vl-table">'
-                       f"<thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>")
+            out.append(f'<section class="vl-card"><h2>{e(block[1])}</h2><div class="vl-scroll"><table class="vl-table">'
+                       f"<thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div></section>")
         elif kind == "lines":
+            heading, lines, tone = block[1], block[2], block[3]
             items = []
-            for call_id, label, *parts in block[2]:
-                rest = "".join(f" <span>{e(part)}</span>" for part in parts)
-                items.append(f'<li><span class="vl-id">{e(call_id)}</span> <span class="vl-label">{e(label)}</span>{rest}</li>')
-            out.append(f'<h3><span class="vl-dot vl-{block[3]}" aria-hidden="true"></span>{e(block[1])}</h3>'
-                       f'<ul class="vl-calls">{"".join(items)}</ul>')
+            for call_id, label, *parts in lines:
+                row_tone = _row_tone(tone, label)
+                call = f'<span class="vl-id">{e(call_id)}</span>'
+                # A verified example's label is the lookup, so it reads as text and the pill says verified.
+                if tone == "ok":
+                    what = " ".join(e(part) for part in (label, *parts))
+                    items.append(f'<li class="vl-row vl-{row_tone}">{call}<span class="vl-what">{what}</span>'
+                                 f'<span class="vl-pill">verified</span></li>')
+                else:
+                    what = " ".join(e(part) for part in parts)
+                    items.append(f'<li class="vl-row vl-{row_tone}">{call}<span class="vl-pill">{e(label)}</span>'
+                                 f'<span class="vl-what">{what}</span></li>')
+            hot = " vl-hot" if tone == "bad" else ""
+            out.append(f'<section class="vl-card{hot}"><h2>{e(heading)}</h2><ul class="vl-rows">{"".join(items)}</ul></section>')
         else:
             out.append(f'<p class="vl-text">{e(block[1])}</p>')
     out.append('<p class="vl-next">This looked back at past calls. From now on, the decorator and the worker'
                ' check every action as it happens.</p>')
     style = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
-    body = "\n".join(out)
-    return (f'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-            f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-            f"<title>Verilays report {checked_at:%Y-%m-%d}</title>\n<style>\n{style}</style>\n</head>\n"
-            f'<body>\n<main class="wrap">\n<h1>Verilays look-back report</h1>\n{body}\n</main>\n</body>\n</html>\n')
+    logo = ('<svg viewBox="0 0 100 100" width="22" height="22" aria-hidden="true">'
+            '<path d="M14 52 L38 74 L80 28" fill="none" stroke="#1F2A44" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>'
+            '<path d="M88.7,9.9 Q90.4,16.7 97.2,18.4 Q90.4,20.1 88.7,26.9 Q87.0,20.1 80.2,18.4 Q87.0,16.7 88.7,9.9Z" fill="#F2A33B"/></svg>')
+    page = "\n".join([
+        '<!doctype html>', '<html lang="en">', '<head>', '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>Verilays report {checked_at:%Y-%m-%d}</title>", f"<style>\n{style}</style>", "</head>", "<body>",
+        '<main class="vl-page">',
+        '<h1>What the agent said it did,<br><span class="vl-accent">checked against the records.</span></h1>',
+        *lead, *out,
+        f'<footer class="vl-foot"><span>verilays lookback · {checked_at:%Y-%m-%d}</span>'
+        f'<span class="vl-brand">{logo}verilays</span></footer>',
+        "</main>", "</body>", "</html>", "",
+    ])
+    return page
 
 
 def _catch_line(verdict):
