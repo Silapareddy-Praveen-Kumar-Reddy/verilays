@@ -114,3 +114,35 @@ def skill(claude):
     target = Path(".claude/skills" if claude else ".agents/skills") / "verilays"
     shutil.copytree(source, target, dirs_exist_ok=True)
     click.echo(f"installed the Verilays skill in {target}")
+
+
+@main.command()
+@click.option("--actions", "actions_path", required=True, type=click.Path(exists=True, dir_okay=False),
+              help="Past calls: CSV/Excel, or a Retell / Vapi / Langfuse JSON export.")
+@click.option("--records", "records_path", required=True, type=click.Path(exists=True, dir_okay=False),
+              help="Records as they are now: CSV/Excel, JSON, or a Google Calendar .ics export.")
+@click.option("--setup", "setup_path", type=click.Path(exists=True, dir_okay=False),
+              help="YAML: how each tool's calls are checked. Without it, prints the tools found and a draft setup.")
+def lookback(actions_path, records_path, setup_path):
+    """Check past calls against the records as they are now. Only reads the files; never calls the agent's tools."""
+    import datetime
+
+    from verilays import lookback as core
+
+    setup_text = None
+    if setup_path is not None:
+        setup_text = Path(setup_path).read_text(encoding="utf-8")
+    try:
+        columns = core.read_columns(setup_text) if setup_text is not None else {}
+        actions = core.load_actions(actions_path, columns=columns)
+        records = core.load_records(records_path)
+        if setup_text is None:
+            click.echo(core.render_draft(actions, records))
+            return
+        setups = core.read_setup(setup_text)
+    except core.FileError as e:
+        raise click.ClickException(str(e))
+
+    verdicts = core.run_lookback(actions, records, setups)
+    checked_at = datetime.datetime.now(datetime.timezone.utc)
+    click.echo(core.render(verdicts, checked_at))
