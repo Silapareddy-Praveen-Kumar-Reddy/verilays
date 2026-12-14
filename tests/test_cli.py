@@ -176,3 +176,4 @@ def test_skill_copies_the_skill_into_the_skills_folder(app_dir, flags, folder):
     assert result.exit_code == 0, result.output
     assert (app_dir / folder / "verilays" / "SKILL.md").exists()
     assert (app_dir / folder / "verilays" / "references" / "postgres.md").exists()
+    assert (app_dir / folder / "verilays" / "references" / "lookback.md").exists()
