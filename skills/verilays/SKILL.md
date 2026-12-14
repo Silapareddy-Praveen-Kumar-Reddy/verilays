@@ -38,6 +38,7 @@ The SDK is Python. If the tools are written in another language, tell the person
 
 - **It writes to Postgres** (including Supabase, Neon and RDS): read [references/postgres.md](references/postgres.md).
 - **It writes to MySQL** (including MariaDB, RDS and PlanetScale): read [references/mysql.md](references/mysql.md).
+- **It writes to MongoDB** (including Atlas): read [references/mongodb.md](references/mongodb.md).
 - **It charges through Stripe** (a PaymentIntent): read [references/stripe.md](references/stripe.md).
 - **It writes anywhere else** (a calendar, a booking or CRM API, another database): read [references/other-systems.md](references/other-systems.md).
 
@@ -62,7 +63,7 @@ Show the person the plan before editing: each tool, where it writes, and the che
 - **A tool that writes more than once:** put a decorator on each function it already calls that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order row is fine. If the writes are inline in the tool's body, don't move them into functions: check the one write the tool's arguments and result can find, and tell the person the others aren't checked.
 - **A relative update** (`stock = stock - 2`) can be checked only for values known in advance, not for the change itself. Tell the person; don't rewrite it.
 - **A tool that neither returns nor takes the record's id** can't be looked up. Leave it unchecked and tell the person; don't change what it returns.
-- A LangGraph node takes the graph's state: use `verilays.langgraph.postgres(...)`, `verilays.langgraph.mysql(...)`, `verilays.langgraph.stripe(...)` or `verilays.langgraph(...)` in place of `verilays.action...`, with `fields_to_compare` naming keys of the state.
+- A LangGraph node takes the graph's state: use `verilays.langgraph.postgres(...)`, `verilays.langgraph.mysql(...)`, `verilays.langgraph.mongodb(...)`, `verilays.langgraph.stripe(...)` or `verilays.langgraph(...)` in place of `verilays.action...`, with `fields_to_compare` naming keys of the state.
 - When you're done, the diff of every tool file is decorator lines only (plus the import).
 
 ### 4b. Optional: tell the agent right away
@@ -72,7 +73,7 @@ The worker's verdict comes later. To let the agent hear "this looks wrong" in th
 - Add `check_now=True` to the tool's decorator. The tool's check also runs right after it returns. Its return value doesn't change.
 - **LangChain `create_agent`:** add `middleware=[verilays.langgraph.Summary()]`, and install `verilays[langgraph]`. That's all: before each model call, it adds a note such as `book (id 42): looks wrong, not final: room expected 4, differs`.
 - **A hand-built LangGraph graph, or the person's own agent loop:** call `verilays.start_run()` right before each `graph.invoke(...)` or before the loop, in the code that handles the request. Not once at startup, and not inside the graph: a list created there doesn't reach the tools. Then add the note before each model call: `verilays.langgraph.summary_node` as a node between the tools and the model, or `note = verilays.summary()` in the loop.
-- The check runs in the agent's process, so it needs the database URL there too. A tool with `url_env=` (such as `url_env="DATABASE_URL"`) already has it: the check reads the variable the agent connects with, and nothing needs adding. Otherwise, set `VERILAYS_POSTGRES` or `VERILAYS_MYSQL` (or `_<DB>` for `db=`) in the agent's environment too.
+- The check runs in the agent's process, so it needs the database URL there too. A tool with `url_env=` (such as `url_env="DATABASE_URL"`) already has it: the check reads the variable the agent connects with, and nothing needs adding. Otherwise, set `VERILAYS_POSTGRES`, `VERILAYS_MYSQL` or `VERILAYS_MONGODB` (or `_<DB>` for `db=`) in the agent's environment too.
 
 ### 5. Run the worker
 
@@ -86,6 +87,7 @@ Both need these **environment variables**, where the worker runs:
 - `VERILAYS_DSN`: the action store.
 - `VERILAYS_POSTGRES`: the database the Postgres checks read (`VERILAYS_POSTGRES_<DB>` for each tool with `db=`; the agent's own variable, such as `DATABASE_URL`, for each tool with `url_env=`).
 - `VERILAYS_MYSQL`: the database the MySQL checks read (`VERILAYS_MYSQL_<DB>` for each tool with `db=`; the agent's own variable for each tool with `url_env=`).
+- `VERILAYS_MONGODB`: the database the MongoDB checks read (`VERILAYS_MONGODB_<DB>` for each tool with `db=`; the agent's own variable for each tool with `url_env=`).
 - Optional, to see each verdict in the agent's traces: the Langfuse keys, `OTEL_EXPORTER_OTLP_*`, or `BRAINTRUST_API_KEY` with `BRAINTRUST_PARENT`. The worker then sends each final verdict as a span under the tool call. Outside the Langfuse setup, install `verilays[otel]` where the worker runs. The README, "Braintrust, Phoenix or any OpenTelemetry backend", has the details.
 
 **Inside the agent:** change the `init` call from step 3 to `verilays.init(os.environ["VERILAYS_DSN"], worker_every=10)`. That's all: it checks every 10 seconds in a background thread, which stops when the agent exits. Its verdicts show in the agent's log, or on stderr if the agent set up no logging. The worker reads the variables from the agent's process environment (`os.environ`), not from `--env-file`: if the agent reads `.env` into a settings object only (pydantic-settings, for example), also load it into the environment, such as with `python-dotenv` or `env_file:` in Docker Compose, or the checks end up `check_error`. Any script or test that imports the agent also starts a worker; that's harmless, since two workers never check the same action.
@@ -93,7 +95,7 @@ Both need these **environment variables**, where the worker runs:
 **As a separate process:**
 
 - **The command:** `verilays worker --every 10`. It reads the variables from the environment, or from a `.env` in the folder it runs in (`--env-file <path>` for another file).
-- **Only built-in checks (`action.postgres`, `action.mysql`):** it can run as the generic container, `deploy/docker-compose.yml` in the repo, configured with environment variables only.
+- **Only built-in checks (`action.postgres`, `action.mysql`, `action.mongodb`):** it can run as the generic container, `deploy/docker-compose.yml` in the repo, configured with environment variables only.
 - **Any custom `verify=`:** the worker has to import the person's code and its packages, so run it from the agent's project, in the agent's environment, with `--app <module>`.
 
 ### 6. Prove it works

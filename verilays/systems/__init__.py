@@ -11,8 +11,9 @@ A system file has:
 
 Add it to SYSTEMS below.
 """
-from verilays.systems import google_calendar, mysql, postgres, stripe
+from verilays.systems import google_calendar, mongodb, mysql, postgres, stripe
 
 # The row's `system` column → that system's verify_from_saved.
 SYSTEMS = {"postgres": postgres.verify_from_saved, "mysql": mysql.verify_from_saved,
+           "mongodb": mongodb.verify_from_saved,
            "google_calendar": google_calendar.verify_from_saved, "stripe": stripe.verify_from_saved}
