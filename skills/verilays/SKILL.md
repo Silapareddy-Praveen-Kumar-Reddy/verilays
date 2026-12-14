@@ -1,7 +1,7 @@
 ---
 name: verilays
 description: >-
-  Set up Verilays on an AI agent, so every action the agent reports as done is checked against the system it wrote to. Use when the person wants to know whether their agent's tool calls really happened, says the agent claimed something that didn't land (a booking, an order, a refund, a cancellation), or asks to add Verilays, verify or check their agent's actions, or catch silent failures.
+  Set up Verilays on an AI agent, so every action the agent reports as done is checked against the system it wrote to. Use when the person wants to know whether their agent's tool calls really happened, says the agent claimed something that didn't land (a booking, an order, a refund, a cancellation), or asks to add Verilays, verify or check their agent's actions, or catch silent failures. Also use when the person wants to check what their agent already did, such as "check what my agent did in the last 7 days" or "did last week's bookings really happen".
 ---
 
 # Verilays
@@ -12,6 +12,8 @@ Verilays checks whether an agent's actions really happened:
 - **A worker** reads the record back from the system the tool wrote to, and marks the action `verified`, `mismatch` or `missing`.
 
 Your job is to wire it into the person's agent and prove that one action comes back `verified`.
+
+**To check what the agent already did** ("check what my agent did in the last 7 days"), there is nothing to wire in: read [references/lookback.md](references/lookback.md) and follow it instead of the workflow below. The principles below still hold.
 
 ## Principles
 
