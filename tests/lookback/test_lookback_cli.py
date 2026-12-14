@@ -24,7 +24,7 @@ def lookback(case, setup="setup.yaml"):
 
 
 def counts(report, agent):
-    """The agent's row of the results table: verified, mismatch, missing, ambiguous, unchecked."""
+    """The agent's row of the results table: verified, mismatch, missing, duplicate, ambiguous, unchecked."""
     [line] = [line for line in report.splitlines() if line.split()[:1] == [agent]]
     return [int(n) for n in line.split()[1:]]
 
@@ -32,8 +32,8 @@ def counts(report, agent):
 def test_verified_counts_per_agent_and_shows_verified_examples():
     report = lookback("verified")
 
-    assert counts(report, "receptionist") == [3, 0, 0, 0, 0]
-    assert counts(report, "sales") == [1, 0, 0, 0, 0]
+    assert counts(report, "receptionist") == [3, 0, 0, 0, 0, 0]
+    assert counts(report, "sales") == [1, 0, 0, 0, 0, 0]
     verified_block = report.split("Verified examples")[-1].split("Couldn't check")[0]
     example_lines = [line for line in verified_block.splitlines() if line.startswith("call-")]
     assert 2 <= len(example_lines) <= 3
@@ -65,7 +65,7 @@ def test_missing_may_have_been_deleted_when_the_records_cant_show_deletions():
     report = lookback("missing_maybe_deleted")
 
     assert "call-1  missing  not found now: may have been deleted since" in report
-    assert counts(report, "receptionist") == [0, 0, 1, 0, 0]
+    assert counts(report, "receptionist") == [0, 0, 1, 0, 0, 0]
 
 
 def test_missing_is_not_found_when_the_records_have_a_status_column():
@@ -81,7 +81,7 @@ def test_changed_after_the_call_is_ambiguous_and_not_counted_against_the_agent()
     assert ("call-1  changed later  start_time: expected 2026-11-03T10:00:00Z, got 2026-11-03T11:00:00Z"
             "  (last changed 2026-11-05T08:00:00Z)") in report
     assert "call-2  mismatch  start_time: expected 2026-11-03T12:00:00Z, got 2026-11-03T13:00:00Z" in report
-    assert counts(report, "receptionist") == [0, 2, 0, 1, 0]
+    assert counts(report, "receptionist") == [0, 2, 0, 0, 1, 0]
     assert "2 of 2 checked calls need attention (100%)" in report
 
 
@@ -109,7 +109,7 @@ def test_cancelled_after_the_call_is_ambiguous_and_not_counted_against_the_agent
     assert "call-1  cancelled later  (last changed 2026-11-04T08:00:00Z)" in report
     # call-2 was cancelled before the call, so the agent wrote a cancelled booking.
     assert "call-2  mismatch  status: expected confirmed, got cancelled" in report
-    assert counts(report, "receptionist") == [0, 1, 0, 2, 0]
+    assert counts(report, "receptionist") == [0, 1, 0, 0, 2, 0]
 
 
 def test_a_cancel_we_cant_date_is_not_blamed_on_the_agent():
@@ -125,7 +125,7 @@ def test_no_id_in_the_answer_is_unchecked_not_verified():
     report = lookback("unchecked_no_id")
 
     assert "Couldn't check\ncall-1  no id in the answer (booking_id)" in report
-    assert counts(report, "receptionist") == [0, 0, 0, 0, 1]
+    assert counts(report, "receptionist") == [0, 0, 0, 0, 0, 1]
     assert "No call could be checked." in report
 
 
@@ -133,14 +133,14 @@ def test_an_unreadable_result_is_unchecked():
     report = lookback("unchecked_unreadable_result")
 
     assert "call-1  the result wasn't readable" in report
-    assert counts(report, "receptionist") == [0, 0, 0, 0, 1]
+    assert counts(report, "receptionist") == [0, 0, 0, 0, 0, 1]
 
 
 def test_more_than_one_record_for_an_id_is_unchecked():
     report = lookback("unchecked_two_records_for_an_id")
 
     assert "call-1  more than one record matched id=7" in report
-    assert counts(report, "receptionist") == [0, 0, 0, 0, 1]
+    assert counts(report, "receptionist") == [0, 0, 0, 0, 0, 1]
 
 
 def test_two_calls_that_resolve_to_the_same_record_are_a_duplicate():
@@ -150,6 +150,8 @@ def test_two_calls_that_resolve_to_the_same_record_are_a_duplicate():
     # An update of the booking a create made is the normal flow, not a duplicate.
     assert "call-3  duplicate" not in report
     assert "1 of 3 checked calls need attention (33%)" in report
+    # call-2's record matches, but it's counted as a duplicate, not as verified.
+    assert counts(report, "receptionist") == [2, 0, 0, 1, 0, 0]
 
 
 def test_updates_and_cancels_of_one_booking_are_not_duplicates():
@@ -183,7 +185,7 @@ def test_tools_without_a_check_are_listed_once_and_left_out_of_the_counts():
 
     assert "Not checked (no setup for these tools): check_availability \u00d73, get_slots \u00d71" in report
     assert "Couldn't check" not in report
-    assert counts(report, "receptionist") == [1, 0, 0, 0, 0]
+    assert counts(report, "receptionist") == [1, 0, 0, 0, 0, 0]
     assert report.splitlines()[0] == "The checked call passed."
     assert "No misses in 1 calls" in report
 
@@ -208,7 +210,7 @@ def test_more_than_one_record_for_the_compared_fields_is_a_possible_double_booki
 
     assert ("call-1  possible double booking  2 records match start_time=2026-11-03T10:00:00Z, email=dana@example.com"
             in report)
-    assert counts(report, "receptionist") == [0, 1, 0, 0, 0]
+    assert counts(report, "receptionist") == [0, 1, 0, 0, 0, 0]
 
 
 def test_values_are_compared_after_light_normalisation():
@@ -217,7 +219,7 @@ def test_values_are_compared_after_light_normalisation():
     # call-1: padded text, an email in another case, 4 and 4.0, the same instant in two timezones, 10:00
     # and 10:00:00. call-2: a time without a timezone is compared as wall clock time, and the report says so.
     # call-3: the same wall clock time in two timezones is two different instants.
-    assert counts(report, "receptionist") == [2, 1, 0, 0, 0]
+    assert counts(report, "receptionist") == [2, 1, 0, 0, 0, 0]
     assert ("call-2  id=2  start_time=2026-11-03 10:00:00+00:00  email=omer@example.com  name=Omer  party_size=2"
             "  arrival=09:30:00  start_time compared as wall clock time: one side has no timezone") in report
 

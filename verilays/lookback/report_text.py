@@ -5,7 +5,8 @@ from collections import Counter
 from .compare import time_order
 from .normalize import parse_time
 
-STATUSES = ("verified", "mismatch", "missing", "ambiguous", "unchecked")
+# The per-agent table's columns: each status, with duplicates counted in their own column whatever their status.
+COLUMNS = ("verified", "mismatch", "missing", "duplicate", "ambiguous", "unchecked")
 VERIFIED_EXAMPLES = 3
 
 
@@ -37,19 +38,23 @@ def _diff_text(verdict):
 
 
 def _table_rows(verdicts):
-    """[agent, verified, mismatch, missing, ambiguous, unchecked] per agent."""
+    """[agent, one count per column of COLUMNS] per agent."""
     rows = []
     for agent in sorted({verdict.action.agent for verdict in verdicts}):
-        mine = [verdict.status for verdict in verdicts if verdict.action.agent == agent]
-        rows.append([agent, *(mine.count(status) for status in STATUSES)])
+        mine = [_column(verdict) for verdict in verdicts if verdict.action.agent == agent]
+        rows.append([agent, *(mine.count(column) for column in COLUMNS)])
     return rows
+
+
+def _column(verdict):
+    return "duplicate" if verdict.duplicate_of is not None else verdict.status
 
 
 def _table(rows):
     width = max([len("agent"), *(len(row[0]) for row in rows)])
-    lines = ["agent".ljust(width) + "".join(f"  {status}" for status in STATUSES)]
+    lines = ["agent".ljust(width) + "".join(f"  {column}" for column in COLUMNS)]
     for agent, *counts in rows:
-        lines.append(agent.ljust(width) + "".join(f"  {n:>{len(status)}}" for n, status in zip(counts, STATUSES)))
+        lines.append(agent.ljust(width) + "".join(f"  {n:>{len(column)}}" for n, column in zip(counts, COLUMNS)))
     return lines
 
 

@@ -53,8 +53,8 @@ You should see this (only the "checked at" time differs):
 9 calls from 2026-12-07T14:02:00Z to 2026-12-08T14:15:00Z, checked at 2026-12-04 11:14 UTC.
 
 Results per agent
-agent                    verified  mismatch  missing  ambiguous  unchecked
-agent_sunrise_reception         5         1        1          2          0
+agent                    verified  mismatch  missing  duplicate  ambiguous  unchecked
+agent_sunrise_reception         4         1        1          1          2          0
 
 Needs attention
 tc_03a  mismatch  start: expected 2026-12-09T14:00:00Z, got 2026-12-09T15:00:00Z
