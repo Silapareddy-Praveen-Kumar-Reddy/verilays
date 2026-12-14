@@ -190,8 +190,9 @@ class MewsClient:
                                   f"set them to the integration's client token and the hotel's access token") from None
             if e.code == 429:
                 # Mews allows 200 calls per access token every 30 seconds; wait for the next pass.
-                raise DatabaseDown(f"Mews is rate limiting the token in {self.env} "
-                                   f"(Retry-After: {e.headers.get('Retry-After')}s)") from None
+                retry_after = e.headers.get("Retry-After") if e.headers else None
+                wait = f" (Retry-After: {retry_after}s)" if retry_after else ""
+                raise DatabaseDown(f"Mews is rate limiting the token in {self.env}{wait}") from None
             raise
 
     def time_zone(self):

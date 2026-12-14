@@ -374,6 +374,17 @@ def test_a_rate_limited_token_waits_for_the_next_pass(mews, monkeypatch):
         verify_once()
 
 
+def test_a_rate_limit_without_retry_after_does_not_name_one(mews, monkeypatch):
+    monkeypatch.setattr(mews_system.urllib.request, "urlopen", http_error(429))
+
+    with pytest.raises(DatabaseDown) as error:
+        verify_once()
+
+    assert "rate limiting" in str(error.value)
+    assert "Retry-After" not in str(error.value)
+    assert "None" not in str(error.value)
+
+
 def test_mews_down_skips_its_other_rows_until_the_next_pass(mews, monkeypatch):
     def down(request, timeout=None):
         raise urllib.error.URLError("connection refused")
