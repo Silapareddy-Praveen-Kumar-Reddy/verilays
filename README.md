@@ -155,6 +155,21 @@ def charge_customer(amount, currency, customer):
 
 Give the worker `VERILAYS_STRIPE`: a restricted Stripe key scoped to PaymentIntents: Read, so the worker can read payments back but never move money. Charging more than one Stripe account? `account="eu"` reads `VERILAYS_STRIPE_EU`. Amounts compare in minor units (cents), as Stripe stores them. The PaymentIntent's status is always checked — `succeeded`, unless your tool only authorizes (`expected_status="requires_capture"`) — so a payment still processing, or stuck in `requires_action` waiting on the customer, never reads as verified: it is rechecked until the deadline, then reported as a mismatch naming its status.
 
+For a hotel reservation in [Mews](https://www.mews.com), use `action.mews`:
+
+```python
+@verilays.action.mews(lookup_field="reservation_id",
+                      fields_to_compare=["arrival", "departure", "room_category_id", "rate_id", "guests"],
+                      deadline="2m")
+def book_room(arrival, departure, room_category_id, rate_id, guests):
+    ...
+    return {"reservation_id": reservation["Id"]}
+```
+
+Give the worker `VERILAYS_MEWS_CLIENT_TOKEN` (your integration's client token) and `VERILAYS_MEWS` (the hotel's access token). Booking more than one hotel? `hotel="split"` reads `VERILAYS_MEWS_SPLIT`. Against Mews's demo, also set `VERILAYS_MEWS_URL=https://api.mews-demo.com`. The worker only reads reservations and the hotel's settings, but a Mews token can't be limited to reading the way a Stripe key can, so give the worker a dedicated integration with read permissions only.
+
+`arrival` and `departure` compare as dates at the hotel, in its time zone: `"2027-02-12"` matches a stay that starts that day, whatever its check-in time in UTC, and a stay that slipped a night is a mismatch, `arrival: expected 2027-02-12, got 2027-02-11`. The other fields are `room_category_id`, `rate_id`, `guest_id`, `guests` (the total of the reservation's person counts) and `state`. The state is always checked — `Confirmed`, unless your tool holds a room (`expected_state="Optional"`) — so a canceled reservation never reads as verified: it's a mismatch naming its state and Mews's cancellation reason. Canceled after it was verified, before the deadline, it's `ambiguous`; after the deadline a verified reservation isn't read again. The same booking twice inside `duplicate_window` (default `1m`), as when a retry books the same nights again, is listed as a duplicate.
+
 **A function that runs inside a transaction decorator** (DBOS `@transaction`, Django `@atomic`): put the Verilays decorator above it, so the write is committed before `check_now` looks for it.
 
 **A tool that writes more than once**, like an order row and an inventory update: put the decorator on each function that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order is fine.
