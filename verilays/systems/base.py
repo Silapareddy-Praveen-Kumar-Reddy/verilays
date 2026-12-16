@@ -21,11 +21,14 @@ class SystemCheck:
             if not isinstance(value, f.type):
                 raise TypeError(f"{f.name} must be {getattr(f.type, '__name__', f.type)}, got {value!r}")
         # Saved and read back as {column: argument}, whichever form was passed.
-        self.lookup_field = by_column(self.lookup_field)
-        if len(self.lookup_field) != 1:
-            raise ValueError(f"lookup_field must name one column, got {self.lookup_field!r}")
+        # None only where a system's check allows it (GoogleCalendarCheck); the type check above rejects it elsewhere.
+        lookup = {}
+        if self.lookup_field is not None:
+            self.lookup_field = lookup = by_column(self.lookup_field)
+            if len(lookup) != 1:
+                raise ValueError(f"lookup_field must name one column, got {lookup!r}")
         self.fields_to_compare = by_column(self.fields_to_compare)
-        for column, argument in {**self.lookup_field, **self.fields_to_compare}.items():
+        for column, argument in {**lookup, **self.fields_to_compare}.items():
             if not isinstance(column, str) or not isinstance(argument, str):
                 raise TypeError(f"column and argument names must be str, got {column!r}: {argument!r}")
         if self.instance is not None and self.env_var is not None:

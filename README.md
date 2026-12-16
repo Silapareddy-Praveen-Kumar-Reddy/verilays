@@ -141,7 +141,7 @@ def book_meeting(start, attendee_email):
     ...
 ```
 
-Give the worker `VERILAYS_GOOGLE_CALENDAR` (the calendar's id) and `GOOGLE_APPLICATION_CREDENTIALS` (a service account's key file; in Docker, mount it into the worker). Share the calendar with that service account. Verilays asks Google for read-only access. `start` needs a timezone, such as `2026-12-01T09:00:00+02:00`. Without an event id, a booking at the wrong time reads as `missing`; to get `mismatch` with the diff, return `{"event_id": ...}` and add `lookup_field="event_id"`.
+Give the worker `VERILAYS_GOOGLE_CALENDAR` (the calendar's id) and `GOOGLE_APPLICATION_CREDENTIALS` (a service account's key file; in Docker, mount it into the worker). Share the calendar with that service account. Verilays asks Google for read-only access. Booking into more than one calendar? `instance="support"` reads `VERILAYS_GOOGLE_CALENDAR_SUPPORT`. If the id is already in a variable such as `SALES_CALENDAR_ID`, pass its name, `env_var="SALES_CALENDAR_ID"`, and give the worker that variable instead. Upgrade the worker together with the agent: an older worker can't read the Calendar checks this version saves. The old name `calendar=` still works. `start` needs a timezone, such as `2026-12-01T09:00:00+02:00`. Without an event id, a booking at the wrong time reads as `missing`; to get `mismatch` with the diff, return `{"event_id": ...}` and add `lookup_field="event_id"`.
 
 For a Stripe charge, use `action.stripe`:
 
