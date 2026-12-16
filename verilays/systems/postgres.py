@@ -95,6 +95,16 @@ class Postgres(System):
         except psycopg.ProgrammingError:
             # psycopg's message repeats the whole URL, password included.
             raise ConfigError(f"{env} must look like postgresql://user:password@host:5432/database") from None
+        except psycopg.OperationalError as e:
+            # The server answered and refused the login or the database: a setting to fix, not an outage.
+            # psycopg gives no error code at connect, so the server's English message is matched; a restart's
+            # "FATAL: the database system is starting up" matches none of these and stays down.
+            refused = ("password authentication failed", "does not exist", "no pg_hba.conf entry")
+            message = str(e)
+            if not any(phrase in message for phrase in refused):
+                raise
+            reason = message.split("FATAL:")[-1].strip()
+            raise ConfigError(f"the database in {env} refused the connection: {reason}") from None
 
     def check(self, client, check, params, result, row):
         # nullcontext: pg_row_matches's `with` uses the pass's connection without closing it.
