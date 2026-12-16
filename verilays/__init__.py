@@ -547,14 +547,18 @@ def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_va
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _mews(tool_name: str | None = None, *, hotel: str | None = None, lookup_field: str,
+def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
+          hotel: str | None = None, lookup_field: str | dict,
           fields_to_compare: list[str] | dict, expected_state: str = "Confirmed",
           deadline: str = "1m", duplicate_window: str = "1m", from_state: bool = False,
           check_now: bool = False) -> Callable:
     """The worker reads the reservation back from Mews with VERILAYS_MEWS_CLIENT_TOKEN and the
     hotel's access token in VERILAYS_MEWS, and checks it.
 
-    hotel: only when the agent books more than one hotel; hotel="split" reads VERILAYS_MEWS_SPLIT instead.
+    instance: only when the agent books more than one hotel; instance="split" reads VERILAYS_MEWS_SPLIT instead.
+    env_var: the NAME of the variable that holds the hotel's access token, not its value:
+    env_var="MEWS_ACCESS_TOKEN" reads MEWS_ACCESS_TOKEN instead. Only the name is saved, never the token.
+    hotel is the old name of instance, and still works.
     lookup_field: "reservation_id", the name the tool returns (or takes) the reservation's id under.
     fields_to_compare: ["arrival", "departure"] when the arguments share the reservation fields' names,
     {"room_category_id": "room_type"} (reservation field: argument) when they don't. The fields:
@@ -572,17 +576,17 @@ def _mews(tool_name: str | None = None, *, hotel: str | None = None, lookup_fiel
     try:
         parse_duration(deadline)
         parse_duration(duplicate_window)
-        check = MewsCheck(hotel=hotel, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
-                          expected_state=expected_state, duplicate_window=duplicate_window)
+        check = MewsCheck(instance=instance, env_var=env_var, hotel=hotel, lookup_field=lookup_field,
+                          fields_to_compare=fields_to_compare, expected_state=expected_state,
+                          duplicate_window=duplicate_window)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
 
-    compared_arguments = tuple(check.fields_to_compare.values())
     record = _action(tool_name, system="mews", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments), check_now=check_now)
+                     from_state=from_state, check_now=check_now)
 
-    return _require_arguments(record, tool_name, compared_arguments, from_state)
+    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
 def _require_arguments(record, tool_name, compared_arguments, from_state=False):

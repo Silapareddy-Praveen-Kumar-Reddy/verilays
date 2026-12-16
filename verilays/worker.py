@@ -140,14 +140,9 @@ def run_once(now=None):
                 _export_spans(conn, now, exporter)
     finally:
         for system_name, opened in connections.items():
-            system = getattr(SYSTEMS[system_name], "__self__", None)
+            system = SYSTEMS[system_name].__self__
             for client in opened.values():
-                if client is None:
-                    continue
-                if system is None:
-                    # shortcut: Mews isn't a System yet, so its client closes itself; drop this once it is.
-                    client.close()
-                else:
+                if client is not None:
                     system.close(client)
         for platform in platforms:
             _flush(platform)

@@ -18,4 +18,4 @@ from verilays.systems import google_calendar, mews, mongodb, mysql, postgres, st
 SYSTEMS = {"postgres": postgres.Postgres().verify_from_saved, "mysql": mysql.MySQL().verify_from_saved,
            "mongodb": mongodb.MongoDB().verify_from_saved,
            "google_calendar": google_calendar.GoogleCalendar().verify_from_saved, "stripe": stripe.Stripe().verify_from_saved,
-           "mews": mews.verify_from_saved}
+           "mews": mews.Mews().verify_from_saved}
