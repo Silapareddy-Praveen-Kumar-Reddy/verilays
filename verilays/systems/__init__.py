@@ -15,6 +15,6 @@ from verilays.systems import google_calendar, mews, mongodb, mysql, postgres, st
 
 # The row's `system` column → that system's verify_from_saved.
 SYSTEMS = {"postgres": postgres.Postgres().verify_from_saved, "mysql": mysql.MySQL().verify_from_saved,
-           "mongodb": mongodb.verify_from_saved,
+           "mongodb": mongodb.MongoDB().verify_from_saved,
            "google_calendar": google_calendar.verify_from_saved, "stripe": stripe.verify_from_saved,
            "mews": mews.verify_from_saved}

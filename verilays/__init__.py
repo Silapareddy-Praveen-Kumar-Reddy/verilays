@@ -428,16 +428,18 @@ def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = N
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _mongodb(tool_name: str | None = None, *, collection: str, db: str | None = None, url_env: str | None = None,
+def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | None = None, env_var: str | None = None,
+             db: str | None = None, url_env: str | None = None,
              lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
              deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
              expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MONGODB and checks the document with mongo_document_matches.
 
-    db: only when the agent writes to more than one database; db="crm" reads VERILAYS_MONGODB_CRM instead.
+    instance: only when the agent writes to more than one database; instance="crm" reads VERILAYS_MONGODB_CRM instead.
     The URL names the MongoDB database: mongodb://readonly:password@host:27017/shop.
-    url_env: the NAME of the variable the agent already connects with, not its value:
-    url_env="MONGODB_URI" reads MONGODB_URI instead. Only the name is saved, never the URL.
+    env_var: the NAME of the variable the agent already connects with, not its value:
+    env_var="MONGODB_URI" reads MONGODB_URI instead. Only the name is saved, never the URL.
+    db and url_env are the old names of instance and env_var, and still work.
 
     lookup_field: "_id", or {"_id": "order_id"} when the tool returns (or takes) the id under another name.
     A hex string matches an ObjectId _id.
@@ -457,7 +459,7 @@ def _mongodb(tool_name: str | None = None, *, collection: str, db: str | None = 
     try:
         parse_duration(deadline)
         parse_duration(duplicate_window)
-        check = MongoCheck(db=db, url_env=url_env, collection=collection, lookup_field=lookup_field,
+        check = MongoCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, collection=collection, lookup_field=lookup_field,
                            fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
