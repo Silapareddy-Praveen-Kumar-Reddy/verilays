@@ -267,7 +267,7 @@ def test_checked_database_connection_refuses_writes(bookings, monkeypatch):
     postgres_tool()(room=4, start_time="10:00")
     connections = {}
 
-    postgres.verify_from_saved(only_row(bookings)["check"], connections)
+    postgres.Postgres().verify_from_saved(only_row(bookings)["check"], connections)
 
     with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
         connections[DSN].execute("INSERT INTO bookings (room) VALUES (5)")

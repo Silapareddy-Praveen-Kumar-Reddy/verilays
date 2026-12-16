@@ -346,15 +346,17 @@ def _leave_unchecked(fn, tool_name, error):
     return fn
 
 
-def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None, url_env: str | None = None,
+def _postgres(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
+              db: str | None = None, url_env: str | None = None,
               lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
               deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
               expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_POSTGRES and checks the row with pg_row_matches.
 
-    db: only when the agent writes to more than one database; db="crm" reads VERILAYS_POSTGRES_CRM instead.
-    url_env: the NAME of the variable the agent already connects with, not its value:
-    url_env="DATABASE_URL" reads DATABASE_URL instead. Only the name is saved, never the URL.
+    instance: only when the agent writes to more than one database; instance="crm" reads VERILAYS_POSTGRES_CRM instead.
+    env_var: the NAME of the variable the agent already connects with, not its value:
+    env_var="DATABASE_URL" reads DATABASE_URL instead. Only the name is saved, never the URL.
+    db and url_env are the old names of instance and env_var, and still work.
 
     lookup_field: "id", or {"id": "booking_id"} when the tool returns (or takes) the id under another name.
     fields_to_compare: ["room"] when the argument and the column share a name,
@@ -372,7 +374,8 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
     try:
         parse_duration(deadline)
         parse_duration(duplicate_window)
-        check = PostgresCheck(db=db, url_env=url_env, table=table, lookup_field=lookup_field,
+        check = PostgresCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, table=table,
+                              lookup_field=lookup_field,
                               fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends

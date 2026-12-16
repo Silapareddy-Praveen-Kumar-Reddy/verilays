@@ -141,7 +141,7 @@ def test_action_postgres_saves_its_check_in_the_row_and_needs_no_verify(db):
 
     row = db.execute("SELECT * FROM verilays_actions").fetchone()
     assert row["system"] == "postgres"
-    assert row["check"] == {"db": "bookings", "url_env": None, "table": "bookings", "lookup_field": {"id": "id"},
+    assert row["check"] == {"instance": "bookings", "env_var": None, "db": "bookings", "url_env": None, "table": "bookings", "lookup_field": {"id": "id"},
                             "fields_to_compare": {"room": "room", "start_time": "start_time"},
                             "duplicate_window": "1m",
                             "exists": True, "expected": None}
@@ -242,6 +242,8 @@ def test_saved_check_fills_missing_keys_and_drops_unknown_ones():
     ({"url_env": "DATABASE_URL"}, "pass db or url_env, not both"),
     ({"db": None, "url_env": "postgresql://u:secret@host/shop"},
      "url_env is the variable's name, like 'DATABASE_URL', not the URL"),
+    ({"instance": "crm"}, "pass db or instance, not both; db is the old name of instance"),
+    ({"db": None, "instance": "crm", "env_var": "DATABASE_URL"}, "pass instance or env_var, not both"),
 ])
 def test_action_postgres_with_a_bad_setting_still_runs_the_tool_unchecked(db, caplog, bad, message):
     args = {"db": "shop", "table": "orders", "lookup_field": "id", "fields_to_compare": [], **bad}
