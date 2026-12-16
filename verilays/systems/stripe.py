@@ -1,8 +1,7 @@
-import functools
-import os
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 
 from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
+from verilays.systems.base import System, SystemCheck
 
 VERILAYS_STRIPE_ENV = "VERILAYS_STRIPE"
 # The PaymentIntent fields a check can compare.
@@ -13,34 +12,35 @@ PAYMENT_INTENT_STATUSES = ("requires_payment_method", "requires_confirmation", "
 
 
 @dataclass(kw_only=True)
-class StripeCheck:
-    """What action.stripe saves in the action's `check`, and what the worker reads back."""
+class StripeCheck(SystemCheck):
+    """What action.stripe saves in the action's `check`, and what the worker reads back.
+
+    account is the old name of instance. Both names are saved with the same value,
+    so a worker from before instance still reads the row.
+    """
     account: str | None = None
-    lookup_field: str
-    fields_to_compare: list | dict
     expected_status: str = "succeeded"
 
     def __post_init__(self):
-        # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
-        for f in fields(self):
-            value = getattr(self, f.name)
-            if not isinstance(value, f.type):
-                raise TypeError(f"{f.name} must be {f.type}, got {value!r}")
-        # Saved and read back as {PaymentIntent field: argument}, whichever form was passed.
-        self.fields_to_compare = by_column(self.fields_to_compare)
-        for field, argument in self.fields_to_compare.items():
+        if self.account is not None and self.instance is not None:
+            raise ValueError("pass account or instance, not both; account is the old name of instance")
+        if self.account is not None:
+            self.instance = self.account
+        super().__post_init__()
+        self.account = self.instance
+        for field in self.fields_to_compare:
             if field not in PAYMENT_INTENT_FIELDS:
                 raise ValueError(f"fields_to_compare names {field!r}; a PaymentIntent has {', '.join(PAYMENT_INTENT_FIELDS)}")
-            if not isinstance(argument, str):
-                raise TypeError(f"argument names must be str, got {field!r}: {argument!r}")
         if self.expected_status not in PAYMENT_INTENT_STATUSES:
             raise ValueError(f"expected_status is {self.expected_status!r}; a PaymentIntent is one of {', '.join(PAYMENT_INTENT_STATUSES)}")
 
     @classmethod
     def from_saved(cls, saved):
-        """Older rows miss newer keys (the defaults fill them); a newer Verilays's extra keys are dropped."""
-        known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in saved.items() if k in known})
+        """A row saved with both names reads the new one; a row from before instance has only account."""
+        saved = dict(saved)
+        if "instance" in saved:
+            saved.pop("account", None)
+        return super().from_saved(saved)
 
 
 def _same(field, expected, got):
@@ -73,16 +73,18 @@ def _compare(intent, fields_to_compare, expected_status, params):
     return diff
 
 
-def payment_intent_matches(retrieve, lookup_field, fields_to_compare, expected_status="succeeded"):
+def payment_intent_matches(retrieve, lookup_field: str | dict, fields_to_compare, expected_status="succeeded"):
     """Check that the PaymentIntent the tool named has the `fields_to_compare` values.
 
     retrieve: payment_intent_id → the PaymentIntent as a dict, or None when Stripe has no such id.
-    lookup_field: "payment_intent_id" reads the id from result["payment_intent_id"] (or params).
+    lookup_field: "payment_intent_id" reads the id from result["payment_intent_id"] (or params);
+    {"payment_intent_id": "intent_id"} reads it from result["intent_id"].
     fields_to_compare: {PaymentIntent field: argument}, the fields in PAYMENT_INTENT_FIELDS.
     """
 
     def check(params, result, row):
-        payment_intent_id = lookup_value(params, result, lookup_field)
+        [(_, lookup_name)] = by_column(lookup_field).items()
+        payment_intent_id = lookup_value(params, result, lookup_name)
         key = {"payment_intent_id": payment_intent_id}
         intent = retrieve(payment_intent_id)
         if intent is None:
@@ -95,40 +97,30 @@ def payment_intent_matches(retrieve, lookup_field, fields_to_compare, expected_s
     return check
 
 
-@functools.cache
-def _retrieve(env):
-    """The PaymentIntent lookup, built once per key env var from the Stripe SDK.
+class Stripe(System):
+    env_prefix = VERILAYS_STRIPE_ENV
+    check_class = StripeCheck
 
-    The key is read from `env` here and never saved or echoed: a rejected key is a
-    ConfigError naming the variable, not its value.
-    """
-    import stripe
+    def connect(self, value, env):
+        """The PaymentIntent lookup for the key in `value`. Stripe doesn't connect until the first retrieve.
 
-    api_key = os.environ[env]
+        The key is never saved or echoed: a rejected key is a ConfigError naming the variable, not its value.
+        """
+        import stripe
 
-    def retrieve(payment_intent_id):
-        try:
-            intent = stripe.PaymentIntent.retrieve(payment_intent_id, api_key=api_key)
-        except stripe.InvalidRequestError as e:
-            if e.http_status == 404:
-                return None
-            raise
-        except stripe.AuthenticationError:
-            raise ConfigError(f"Stripe rejected the key in {env}; set it to a restricted read-only key for this account")
-        return intent.to_dict()
+        def retrieve(payment_intent_id):
+            try:
+                intent = stripe.PaymentIntent.retrieve(payment_intent_id, api_key=value)
+            except stripe.InvalidRequestError as e:
+                if e.http_status == 404:
+                    return None
+                raise
+            except stripe.AuthenticationError:
+                raise ConfigError(f"Stripe rejected the key in {env}; set it to a restricted read-only key for this account") from None
+            return intent.to_dict()
 
-    return retrieve
+        return retrieve
 
-
-def verify_from_saved(saved_check, connections):
-    """The worker's entry: the saved StripeCheck → a verify function on the account in VERILAYS_STRIPE."""
-    check = StripeCheck.from_saved(saved_check)
-    # account names one of several Stripe accounts; without it, the one account's key is in VERILAYS_STRIPE.
-    env = VERILAYS_STRIPE_ENV
-    if check.account is not None:
-        env = f"{VERILAYS_STRIPE_ENV}_{check.account.upper()}"
-
-    if env not in os.environ:
-        raise ConfigError(f"{env} is not set; set it to a restricted read-only Stripe key for the account to check")
-
-    return payment_intent_matches(_retrieve(env), check.lookup_field, check.fields_to_compare, check.expected_status)
+    def check(self, retrieve, check, params, result, row):
+        check_payment = payment_intent_matches(retrieve, check.lookup_field, check.fields_to_compare, check.expected_status)
+        return check_payment(params, result, row)

@@ -4,10 +4,11 @@ import os
 import urllib.error
 import urllib.request
 import uuid
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseDown, by_column, lookup_value
+from verilays.systems.base import System, SystemCheck
 
 VERILAYS_MEWS_ENV = "VERILAYS_MEWS"
 CLIENT_TOKEN_ENV = "VERILAYS_MEWS_CLIENT_TOKEN"
@@ -35,35 +36,36 @@ _IDS = ("room_category_id", "rate_id", "guest_id")
 
 
 @dataclass(kw_only=True)
-class MewsCheck:
-    """What action.mews saves in the action's `check`, and what the worker reads back."""
+class MewsCheck(SystemCheck):
+    """What action.mews saves in the action's `check`, and what the worker reads back.
+
+    hotel is the old name of instance. Both names are saved with the same value,
+    so a worker from before instance still reads the row.
+    """
     hotel: str | None = None
-    lookup_field: str
-    fields_to_compare: list | dict
     expected_state: str = "Confirmed"
     duplicate_window: str = "1m"
 
     def __post_init__(self):
-        # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
-        for f in fields(self):
-            value = getattr(self, f.name)
-            if not isinstance(value, f.type):
-                raise TypeError(f"{f.name} must be {f.type}, got {value!r}")
-        # Saved and read back as {reservation field: argument}, whichever form was passed.
-        self.fields_to_compare = by_column(self.fields_to_compare)
-        for field, argument in self.fields_to_compare.items():
+        if self.hotel is not None and self.instance is not None:
+            raise ValueError("pass hotel or instance, not both; hotel is the old name of instance")
+        if self.hotel is not None:
+            self.instance = self.hotel
+        super().__post_init__()
+        self.hotel = self.instance
+        for field in self.fields_to_compare:
             if field not in RESERVATION_FIELDS:
                 raise ValueError(f"fields_to_compare names {field!r}; a reservation has {', '.join(RESERVATION_FIELDS)}")
-            if not isinstance(argument, str):
-                raise TypeError(f"argument names must be str, got {field!r}: {argument!r}")
         if self.expected_state not in RESERVATION_STATES:
             raise ValueError(f"expected_state is {self.expected_state!r}; a reservation is one of {', '.join(RESERVATION_STATES)}")
 
     @classmethod
     def from_saved(cls, saved):
-        """Older rows miss newer keys (the defaults fill them); a newer Verilays's extra keys are dropped."""
-        known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in saved.items() if k in known})
+        """A row saved with both names reads the new one; a row from before instance has only hotel."""
+        saved = dict(saved)
+        if "instance" in saved:
+            saved.pop("hotel", None)
+        return super().from_saved(saved)
 
 
 def _as_date(value, tz):
@@ -133,17 +135,19 @@ def _compare(reservation, fields_to_compare, expected_state, params, tz):
     return diff
 
 
-def reservation_matches(fetch, time_zone, lookup_field, fields_to_compare, expected_state="Confirmed"):
+def reservation_matches(fetch, time_zone, lookup_field: str | dict, fields_to_compare, expected_state="Confirmed"):
     """Check that the reservation the tool named has the `fields_to_compare` values.
 
     fetch: reservation id → the reservation as Mews returns it, or None when Mews has no such id.
     time_zone: () → the hotel's ZoneInfo, the time zone arrival and departure are read in.
-    lookup_field: "reservation_id" reads the id from result["reservation_id"] (or params).
+    lookup_field: "reservation_id" reads the id from result["reservation_id"] (or params);
+    {"reservation_id": "booking_id"} reads it from result["booking_id"].
     fields_to_compare: {reservation field: argument}, the fields in RESERVATION_FIELDS.
     """
 
     def check(params, result, row):
-        reservation_id = lookup_value(params, result, lookup_field)
+        [(_, lookup_name)] = by_column(lookup_field).items()
+        reservation_id = lookup_value(params, result, lookup_name)
         key = {"reservation_id": reservation_id}
         try:
             uuid.UUID(str(reservation_id))
@@ -166,7 +170,7 @@ def reservation_matches(fetch, time_zone, lookup_field, fields_to_compare, expec
 
 class MewsClient:
     """The two read calls the check makes, on one hotel's tokens. The worker keeps one per pass
-    in `connections`, so the hotel's time zone is read once per pass, and closes it at the end.
+    in `connections`, so the hotel's time zone is read once per pass. Nothing stays open between calls.
 
     The tokens go in the request body, never in a URL or an error message.
     """
@@ -209,42 +213,27 @@ class MewsClient:
                            {"ReservationIds": [reservation_id], "Limitation": {"Count": 1}})["Reservations"]
         return found[0] if found else None
 
-    def close(self):
-        pass  # one HTTPS request per call: nothing stays open
 
+class Mews(System):
+    env_prefix = VERILAYS_MEWS_ENV
+    check_class = MewsCheck
 
-def verify_from_saved(saved_check, connections):
-    """The worker's entry: the saved MewsCheck → a verify function on the hotel in VERILAYS_MEWS."""
-    check = MewsCheck.from_saved(saved_check)
-    # hotel names one of several hotels; without it, the one hotel's access token is in VERILAYS_MEWS.
-    env = VERILAYS_MEWS_ENV
-    if check.hotel is not None:
-        env = f"{VERILAYS_MEWS_ENV}_{check.hotel.upper()}"
-    for name in (CLIENT_TOKEN_ENV, env):
-        if name not in os.environ:
-            raise ConfigError(f"{name} is not set; set {CLIENT_TOKEN_ENV} to the integration's client token "
-                              f"and {env} to the hotel's access token")
-    url = os.environ.get(URL_ENV, DEFAULT_URL)
+    def connect(self, value, env):
+        """The client for the hotel whose access token is in `value`, with the integration's client token
+        from VERILAYS_MEWS_CLIENT_TOKEN. Mews doesn't connect until the first call.
+        """
+        if CLIENT_TOKEN_ENV not in os.environ:
+            raise ConfigError(f"{CLIENT_TOKEN_ENV} is not set; set it to the integration's client token")
+        url = os.environ.get(URL_ENV, DEFAULT_URL)
+        return MewsClient(url, os.environ[CLIENT_TOKEN_ENV], value, env)
 
-    key = ("mews", url, env)
-    if key in connections and connections[key] is None:
-        raise DatabaseDown(f"Mews at {url} didn't answer earlier in this pass")
-    if key not in connections:
-        connections[key] = MewsClient(url, os.environ[CLIENT_TOKEN_ENV], os.environ[env], env)
-    client = connections[key]
+    def check(self, client, check, params, result, row):
+        check_reservation = reservation_matches(client.reservation, client.time_zone, check.lookup_field,
+                                                check.fields_to_compare, check.expected_state)
+        return check_reservation(params, result, row)
 
-    check_reservation = reservation_matches(client.reservation, client.time_zone, check.lookup_field,
-                                            check.fields_to_compare, check.expected_state)
-
-    def verify(params, result, row):
-        try:
-            return check_reservation(params, result, row)
-        except (urllib.error.URLError, TimeoutError) as e:
-            # Down, timed out or a 5xx: skip this hotel's other rows until the next pass,
-            # or each one waits the full timeout. HTTPError is a URLError, so a 400 lands here too.
-            if isinstance(e, urllib.error.HTTPError) and e.code < 500:
-                raise
-            connections[key] = None
-            raise
-
-    return verify
+    def is_down(self, error):
+        # Down, timed out or a 5xx. HTTPError is a URLError, so a 400 needs ruling out: it only fails its own row.
+        if isinstance(error, urllib.error.HTTPError):
+            return error.code >= 500
+        return isinstance(error, (urllib.error.URLError, TimeoutError))

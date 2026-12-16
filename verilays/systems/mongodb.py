@@ -8,7 +8,8 @@ import pymongo
 from bson import Decimal128, ObjectId
 from pymongo.errors import ConfigurationError, ConnectionFailure, InvalidURI, OperationFailure
 
-from verilays.checks import CheckResult, ConfigError, DatabaseDown, by_column, lookup_value
+from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
+from verilays.systems.base import System
 from verilays.systems.db import DBCheck
 
 VERILAYS_MONGODB_ENV = "VERILAYS_MONGODB"
@@ -141,60 +142,55 @@ def _database_name(url, env):
     return database
 
 
-def _connect(url, env):
-    """A client for url, with the check timeouts. MongoClient itself doesn't connect;
-    the first find does, bounded by serverSelectionTimeoutMS."""
-    _database_name(url, env)  # a URL naming no database is a config error, not a lookup
-    try:
-        return pymongo.MongoClient(
-            url,
-            serverSelectionTimeoutMS=CHECK_TIMEOUT_SECONDS * 1000,
-            connectTimeoutMS=CHECK_TIMEOUT_SECONDS * 1000,
-            socketTimeoutMS=CHECK_TIMEOUT_SECONDS * 1000,
-        )
-    except (InvalidURI, ConfigurationError):
-        # pymongo's message can repeat the URL, password included.
-        raise ConfigError(f"{env} must look like mongodb://user:password@host:27017/database") from None
+class MongoDB(System):
+    env_prefix = VERILAYS_MONGODB_ENV
+    check_class = MongoCheck
 
-
-def verify_from_saved(saved_check, connections):
-    """The worker's entry: the saved MongoCheck → a verify function on this pass's client."""
-    check = MongoCheck.from_saved(saved_check)
-    env, url = check.read_url(VERILAYS_MONGODB_ENV)
-    database = _database_name(url, env)
-    if url in connections and connections[url] is None:
-        raise DatabaseDown(f"the database in {env} didn't answer earlier in this pass")
-    if url not in connections:
-        connections[url] = _connect(url, env)
-    client = connections[url]
-    collection = client[database][check.collection]
-
-    def find(query, fields):
-        # Only the compared fields come back; _id stays out unless it is one of them.
-        # A field under a compared parent ("address.city" next to "address") is already
-        # in the parent, and MongoDB refuses a projection naming both.
-        # limit=2: a second match makes the check ambiguous, like a second row does.
-        projection = {field: 1 for field in fields
-                      if not any(field.startswith(parent + ".") for parent in fields)}
-        if "_id" not in projection:
-            projection["_id"] = 0
-        return list(collection.find(query, projection, limit=2))
-
-    check_document = mongo_document_matches(find, check.lookup_field, check.fields_to_compare,
-                                            check.exists, check.expected)
-
-    def verify(params, result, ctx):
+    def connect(self, value, env):
+        """A client for value, with the check timeouts. MongoClient itself doesn't connect;
+        the first find does, bounded by serverSelectionTimeoutMS."""
+        _database_name(value, env)  # a URL naming no database is a config error, not a lookup
         try:
-            return check_document(params, result, ctx)
+            return pymongo.MongoClient(
+                value,
+                serverSelectionTimeoutMS=CHECK_TIMEOUT_SECONDS * 1000,
+                connectTimeoutMS=CHECK_TIMEOUT_SECONDS * 1000,
+                socketTimeoutMS=CHECK_TIMEOUT_SECONDS * 1000,
+            )
+        except (InvalidURI, ConfigurationError):
+            # pymongo's message can repeat the URL, password included.
+            raise ConfigError(f"{env} must look like mongodb://user:password@host:27017/database") from None
+
+    def check(self, client, check, params, result, row):
+        env, url = check.read_env(self.env_prefix)
+        database = _database_name(url, env)
+        collection = client[database][check.collection]
+
+        def find(query, fields):
+            # Only the compared fields come back; _id stays out unless it is one of them.
+            # A field under a compared parent ("address.city" next to "address") is already
+            # in the parent, and MongoDB refuses a projection naming both.
+            # limit=2: a second match makes the check ambiguous, like a second row does.
+            projection = {field: 1 for field in fields
+                          if not any(field.startswith(parent + ".") for parent in fields)}
+            if "_id" not in projection:
+                projection["_id"] = 0
+            return list(collection.find(query, projection, limit=2))
+
+        check_document = mongo_document_matches(find, check.lookup_field, check.fields_to_compare,
+                                                check.exists, check.expected)
+        try:
+            return check_document(params, result, row)
         except OperationFailure as e:
+            # pymongo logs in on the first find, so a wrong password shows up here, not in connect.
             if e.code == 18:  # Authentication failed: retrying with the same URL won't help.
                 raise ConfigError(f"MongoDB rejected the user in {env}; set it to a read-only user's URL") from None
             raise
-        except ConnectionFailure:
-            # Timed out or lost the connection: skip this database's other rows until the next pass,
-            # or each one waits the full timeout.
-            client.close()
-            connections[url] = None
-            raise
 
-    return verify
+    def is_down(self, error):
+        # Timed out or lost the connection: skip this database's other rows until the next pass,
+        # or each one waits the full timeout.
+        return isinstance(error, ConnectionFailure)
+
+    def close(self, client):
+        client.close()

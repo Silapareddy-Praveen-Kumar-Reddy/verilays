@@ -48,7 +48,7 @@ def test_action_mysql_saves_its_check_in_the_row_and_needs_no_verify(db):
 
     row = db.execute("SELECT * FROM verilays_actions").fetchone()
     assert row["system"] == "mysql"
-    assert row["check"] == {"db": "bookings", "url_env": None, "table": "bookings", "lookup_field": {"id": "id"},
+    assert row["check"] == {"instance": "bookings", "env_var": None, "db": "bookings", "url_env": None, "table": "bookings", "lookup_field": {"id": "id"},
                             "fields_to_compare": {"room": "room", "start_time": "start_time"},
                             "duplicate_window": "1m",
                             "exists": True, "expected": None}
@@ -133,6 +133,26 @@ def test_action_mysql_with_url_env_reads_the_agents_own_variable(mysql_bookings,
     monkeypatch.setenv("DATABASE_URL", MYSQL_DSN)
     mysql_tool(db=None, url_env="DATABASE_URL")(room=4, start_time="10:00")
     assert only_row(db)["check"]["url_env"] == "DATABASE_URL"  # the name only, never the URL
+
+    run_once()
+
+    assert only_row(db)["status"] == "verified"
+
+
+def test_action_mysql_with_instance_reads_verilays_mysql_instance(mysql_bookings, db, monkeypatch):
+    monkeypatch.setenv("VERILAYS_MYSQL_CRM", MYSQL_DSN)
+    mysql_tool(db=None, instance="crm")(room=4, start_time="10:00")
+
+    run_once()
+
+    assert only_row(db)["status"] == "verified"
+
+
+def test_action_mysql_with_env_var_reads_the_agents_own_variable(mysql_bookings, db, monkeypatch):
+    monkeypatch.delenv("VERILAYS_MYSQL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", MYSQL_DSN)
+    mysql_tool(db=None, env_var="DATABASE_URL")(room=4, start_time="10:00")
+    assert only_row(db)["check"]["env_var"] == "DATABASE_URL"  # the name only, never the URL
 
     run_once()
 
@@ -278,7 +298,7 @@ def test_checked_mysql_connection_refuses_writes(mysql_bookings, db, monkeypatch
     mysql_tool()(room=4, start_time="10:00")
     connections = {}
 
-    mysql.verify_from_saved(only_row(db)["check"], connections)
+    mysql.MySQL().verify_from_saved(only_row(db)["check"], connections)
 
     with pytest.raises(pymysql.err.OperationalError):
         with connections[MYSQL_DSN].cursor() as cursor:
@@ -297,7 +317,7 @@ def test_a_bad_mysql_url_is_a_config_error_that_never_echoes_the_url(url):
     from verilays.checks import ConfigError
 
     with pytest.raises(ConfigError) as raised:
-        mysql._connect(url, "VERILAYS_MYSQL_BOOKINGS")
+        mysql.MySQL().connect(url, "VERILAYS_MYSQL_BOOKINGS")
 
     message = str(raised.value)
     assert "VERILAYS_MYSQL_BOOKINGS" in message
@@ -316,6 +336,21 @@ def test_missing_db_env_var_is_a_check_error_and_is_not_retried(mysql_bookings, 
     assert row["status"] == "check_error"
     assert row["attempts"] == 1
     assert row["error"]
+
+
+def test_wrong_mysql_password_is_a_check_error_on_every_row(mysql_bookings, db, monkeypatch):
+    wrong_password = MYSQL_DSN.replace("verilays:verilays@", "verilays:not-the-password@")
+    assert wrong_password != MYSQL_DSN, f"expected the password 'verilays' in {MYSQL_DSN}"
+    monkeypatch.setenv("VERILAYS_MYSQL_BOOKINGS", wrong_password)
+    create_booking = mysql_tool()
+    create_booking(room=4, start_time="10:00")
+    create_booking(room=5, start_time="11:00")
+
+    run_once()
+
+    rows = db.execute("SELECT status, error FROM verilays_actions").fetchall()
+    assert [row["status"] for row in rows] == ["check_error", "check_error"]
+    assert all("not-the-password" not in row["error"] for row in rows)
 
 
 def test_a_failed_query_does_not_break_the_next_check_on_the_same_database(mysql_bookings, db, monkeypatch):

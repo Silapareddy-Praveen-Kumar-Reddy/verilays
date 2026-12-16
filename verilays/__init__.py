@@ -346,15 +346,17 @@ def _leave_unchecked(fn, tool_name, error):
     return fn
 
 
-def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None, url_env: str | None = None,
+def _postgres(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
+              db: str | None = None, url_env: str | None = None,
               lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
               deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
               expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_POSTGRES and checks the row with pg_row_matches.
 
-    db: only when the agent writes to more than one database; db="crm" reads VERILAYS_POSTGRES_CRM instead.
-    url_env: the NAME of the variable the agent already connects with, not its value:
-    url_env="DATABASE_URL" reads DATABASE_URL instead. Only the name is saved, never the URL.
+    instance: only when the agent writes to more than one database; instance="crm" reads VERILAYS_POSTGRES_CRM instead.
+    env_var: the NAME of the variable the agent already connects with, not its value:
+    env_var="DATABASE_URL" reads DATABASE_URL instead. Only the name is saved, never the URL.
+    db and url_env are the old names of instance and env_var, and still work.
 
     lookup_field: "id", or {"id": "booking_id"} when the tool returns (or takes) the id under another name.
     fields_to_compare: ["room"] when the argument and the column share a name,
@@ -372,7 +374,8 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
     try:
         parse_duration(deadline)
         parse_duration(duplicate_window)
-        check = PostgresCheck(db=db, url_env=url_env, table=table, lookup_field=lookup_field,
+        check = PostgresCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, table=table,
+                              lookup_field=lookup_field,
                               fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
@@ -384,15 +387,17 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _mysql(tool_name: str | None = None, *, table: str, db: str | None = None, url_env: str | None = None,
+def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
+           db: str | None = None, url_env: str | None = None,
            lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
            deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
            expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MYSQL and checks the row with mysql_row_matches.
 
-    db: only when the agent writes to more than one database; db="crm" reads VERILAYS_MYSQL_CRM instead.
-    url_env: the NAME of the variable the agent already connects with, not its value:
-    url_env="DATABASE_URL" reads DATABASE_URL instead. Only the name is saved, never the URL.
+    instance: only when the agent writes to more than one database; instance="crm" reads VERILAYS_MYSQL_CRM instead.
+    env_var: the NAME of the variable the agent already connects with, not its value:
+    env_var="DATABASE_URL" reads DATABASE_URL instead. Only the name is saved, never the URL.
+    db and url_env are the old names of instance and env_var, and still work.
 
     lookup_field: "id", or {"id": "booking_id"} when the tool returns (or takes) the id under another name.
     fields_to_compare: ["room"] when the argument and the column share a name,
@@ -410,7 +415,8 @@ def _mysql(tool_name: str | None = None, *, table: str, db: str | None = None, u
     try:
         parse_duration(deadline)
         parse_duration(duplicate_window)
-        check = MySQLCheck(db=db, url_env=url_env, table=table, lookup_field=lookup_field,
+        check = MySQLCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, table=table,
+                           lookup_field=lookup_field,
                            fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
@@ -422,16 +428,18 @@ def _mysql(tool_name: str | None = None, *, table: str, db: str | None = None, u
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _mongodb(tool_name: str | None = None, *, collection: str, db: str | None = None, url_env: str | None = None,
+def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | None = None, env_var: str | None = None,
+             db: str | None = None, url_env: str | None = None,
              lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
              deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
              expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MONGODB and checks the document with mongo_document_matches.
 
-    db: only when the agent writes to more than one database; db="crm" reads VERILAYS_MONGODB_CRM instead.
+    instance: only when the agent writes to more than one database; instance="crm" reads VERILAYS_MONGODB_CRM instead.
     The URL names the MongoDB database: mongodb://readonly:password@host:27017/shop.
-    url_env: the NAME of the variable the agent already connects with, not its value:
-    url_env="MONGODB_URI" reads MONGODB_URI instead. Only the name is saved, never the URL.
+    env_var: the NAME of the variable the agent already connects with, not its value:
+    env_var="MONGODB_URI" reads MONGODB_URI instead. Only the name is saved, never the URL.
+    db and url_env are the old names of instance and env_var, and still work.
 
     lookup_field: "_id", or {"_id": "order_id"} when the tool returns (or takes) the id under another name.
     A hex string matches an ObjectId _id.
@@ -451,7 +459,7 @@ def _mongodb(tool_name: str | None = None, *, collection: str, db: str | None = 
     try:
         parse_duration(deadline)
         parse_duration(duplicate_window)
-        check = MongoCheck(db=db, url_env=url_env, collection=collection, lookup_field=lookup_field,
+        check = MongoCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, collection=collection, lookup_field=lookup_field,
                            fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
@@ -463,14 +471,19 @@ def _mongodb(tool_name: str | None = None, *, collection: str, db: str | None = 
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _google_calendar(tool_name: str | None = None, *, calendar: str | None = None, lookup_field: str | None = None,
+def _google_calendar(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
+                     calendar: str | None = None, lookup_field: str | dict | None = None,
                      fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False,
                      check_now: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
-    calendar: only when the agent books into more than one calendar; calendar="support" reads
+    instance: only when the agent books into more than one calendar; instance="support" reads
     VERILAYS_GOOGLE_CALENDAR_SUPPORT instead.
-    lookup_field: "event_id" when the tool returns (or takes) the event's id under that name.
+    env_var: the NAME of the variable that holds the calendar's id, not its value:
+    env_var="SALES_CALENDAR_ID" reads SALES_CALENDAR_ID instead.
+    calendar is the old name of instance, and still works.
+    lookup_field: "event_id" when the tool returns (or takes) the event's id under that name,
+    {"event_id": "booking_id"} when it uses another name.
     Without it, the event is found by its start time and attendee email.
     fields_to_compare: ["start", "attendee_email"] when the arguments share the event fields' names,
     {"start": "start_time"} (event field: argument) when they don't.
@@ -480,26 +493,34 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
-        check = GoogleCalendarCheck(calendar=calendar, lookup_field=lookup_field, fields_to_compare=fields_to_compare)
+        check = GoogleCalendarCheck(instance=instance, env_var=env_var, calendar=calendar, lookup_field=lookup_field,
+                                    fields_to_compare=fields_to_compare)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
 
+    lookup_name = None
+    if check.lookup_field is not None:
+        [lookup_name] = check.lookup_field.values()
     compared_arguments = tuple(check.fields_to_compare.values())
     record = _action(tool_name, system="google_calendar", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments), check_now=check_now)
+                     from_state=from_state, saved_fields=(lookup_name, compared_arguments), check_now=check_now)
 
     return _require_arguments(record, tool_name, compared_arguments, from_state)
 
 
-def _stripe(tool_name: str | None = None, *, account: str | None = None, lookup_field: str,
+def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
+            account: str | None = None, lookup_field: str | dict,
             fields_to_compare: list[str] | dict, expected_status: str = "succeeded",
             deadline: str = "1m", from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads a restricted read-only Stripe key from VERILAYS_STRIPE and checks the PaymentIntent.
 
-    account: only when the agent charges more than one Stripe account; account="eu" reads
+    instance: only when the agent charges more than one Stripe account; instance="eu" reads
     VERILAYS_STRIPE_EU instead. Use a restricted key scoped to PaymentIntents: Read, so the
     worker can read payments back but never move money.
+    env_var: the NAME of the variable that holds the key, not its value:
+    env_var="STRIPE_RESTRICTED_KEY" reads STRIPE_RESTRICTED_KEY instead. Only the name is saved, never the key.
+    account is the old name of instance, and still works.
     lookup_field: "payment_intent_id", the name the tool returns (or takes) the PaymentIntent's id under.
     fields_to_compare: ["amount", "currency"] when the arguments share the PaymentIntent fields' names,
     {"amount": "amount_cents"} (PaymentIntent field: argument) when they don't. Amounts are in minor
@@ -514,27 +535,30 @@ def _stripe(tool_name: str | None = None, *, account: str | None = None, lookup_
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
-        check = StripeCheck(account=account, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
-                            expected_status=expected_status)
+        check = StripeCheck(instance=instance, env_var=env_var, account=account, lookup_field=lookup_field,
+                            fields_to_compare=fields_to_compare, expected_status=expected_status)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
 
-    compared_arguments = tuple(check.fields_to_compare.values())
     record = _action(tool_name, system="stripe", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments), check_now=check_now)
+                     from_state=from_state, check_now=check_now)
 
-    return _require_arguments(record, tool_name, compared_arguments, from_state)
+    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _mews(tool_name: str | None = None, *, hotel: str | None = None, lookup_field: str,
+def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
+          hotel: str | None = None, lookup_field: str | dict,
           fields_to_compare: list[str] | dict, expected_state: str = "Confirmed",
           deadline: str = "1m", duplicate_window: str = "1m", from_state: bool = False,
           check_now: bool = False) -> Callable:
     """The worker reads the reservation back from Mews with VERILAYS_MEWS_CLIENT_TOKEN and the
     hotel's access token in VERILAYS_MEWS, and checks it.
 
-    hotel: only when the agent books more than one hotel; hotel="split" reads VERILAYS_MEWS_SPLIT instead.
+    instance: only when the agent books more than one hotel; instance="split" reads VERILAYS_MEWS_SPLIT instead.
+    env_var: the NAME of the variable that holds the hotel's access token, not its value:
+    env_var="MEWS_ACCESS_TOKEN" reads MEWS_ACCESS_TOKEN instead. Only the name is saved, never the token.
+    hotel is the old name of instance, and still works.
     lookup_field: "reservation_id", the name the tool returns (or takes) the reservation's id under.
     fields_to_compare: ["arrival", "departure"] when the arguments share the reservation fields' names,
     {"room_category_id": "room_type"} (reservation field: argument) when they don't. The fields:
@@ -552,17 +576,17 @@ def _mews(tool_name: str | None = None, *, hotel: str | None = None, lookup_fiel
     try:
         parse_duration(deadline)
         parse_duration(duplicate_window)
-        check = MewsCheck(hotel=hotel, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
-                          expected_state=expected_state, duplicate_window=duplicate_window)
+        check = MewsCheck(instance=instance, env_var=env_var, hotel=hotel, lookup_field=lookup_field,
+                          fields_to_compare=fields_to_compare, expected_state=expected_state,
+                          duplicate_window=duplicate_window)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
 
-    compared_arguments = tuple(check.fields_to_compare.values())
     record = _action(tool_name, system="mews", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments), check_now=check_now)
+                     from_state=from_state, check_now=check_now)
 
-    return _require_arguments(record, tool_name, compared_arguments, from_state)
+    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
 def _require_arguments(record, tool_name, compared_arguments, from_state=False):

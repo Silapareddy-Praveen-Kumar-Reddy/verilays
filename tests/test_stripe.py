@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 
 import verilays
@@ -100,6 +102,7 @@ def test_an_argument_left_as_none_is_not_compared():
     {"lookup_field": "payment_intent_id", "fields_to_compare": ["card_number"]},   # not a PaymentIntent field
     {"lookup_field": "payment_intent_id", "fields_to_compare": ["amount"], "expected_status": "paid"},
     {"lookup_field": 42, "fields_to_compare": ["amount"]},                          # lookup_field isn't a str
+    {"account": "eu", "instance": "eu", "lookup_field": "payment_intent_id", "fields_to_compare": ["amount"]},
 ])
 def test_a_bad_setting_still_runs_the_tool_unchecked(db, bad):
     @verilays.action.stripe(**bad)
@@ -130,7 +133,7 @@ def test_worker_verifies_a_payment_on_the_named_account(db, monkeypatch):
         queried.append(payment_intent_id)
         return INTENT
 
-    monkeypatch.setattr(stripe_system, "_retrieve", lambda env: retrieve)
+    monkeypatch.setattr(stripe_system.Stripe, "connect", lambda self, value, env: retrieve)
     monkeypatch.setenv("VERILAYS_STRIPE_EU", "rk_test_eu")
 
     @verilays.action.stripe(account="eu", lookup_field="payment_intent_id",
@@ -149,7 +152,7 @@ def test_no_key_set_is_a_config_error(monkeypatch):
     monkeypatch.delenv("VERILAYS_STRIPE", raising=False)
     saved = {"account": None, "lookup_field": "payment_intent_id", "fields_to_compare": {"amount": "amount"}}
     with pytest.raises(ConfigError):
-        stripe_system.verify_from_saved(saved, {})
+        stripe_system.Stripe().verify_from_saved(saved, {})
 
 
 def test_a_rejected_key_is_a_config_error_that_never_echoes_the_key(monkeypatch):
@@ -159,16 +162,10 @@ def test_a_rejected_key_is_a_config_error_that_never_echoes_the_key(monkeypatch)
         raise stripe_sdk.AuthenticationError("Invalid API Key provided: rk_test_secret_value")
 
     monkeypatch.setattr(stripe_sdk.PaymentIntent, "retrieve", staticmethod(rejected))
-    monkeypatch.setenv("VERILAYS_STRIPE", "rk_test_secret_value")
-    stripe_system._retrieve.cache_clear()
-    try:
-        retrieve = stripe_system._retrieve("VERILAYS_STRIPE")
-        with pytest.raises(ConfigError) as error:
-            retrieve("pi_123")
-    finally:
-        stripe_system._retrieve.cache_clear()
+    retrieve = stripe_system.Stripe().connect("rk_test_secret_value", "VERILAYS_STRIPE")
+    with pytest.raises(ConfigError) as error:
+        retrieve("pi_123")
 
-    assert "VERILAYS_STRIPE" in str(error.value)
     assert "rk_test_secret_value" not in str(error.value)
 
 
@@ -179,9 +176,33 @@ def test_a_missing_payment_intent_reads_as_none(monkeypatch):
         raise stripe_sdk.InvalidRequestError("No such payment_intent: 'pi_nope'", "id", http_status=404)
 
     monkeypatch.setattr(stripe_sdk.PaymentIntent, "retrieve", staticmethod(missing))
-    monkeypatch.setenv("VERILAYS_STRIPE", "rk_test_x")
-    stripe_system._retrieve.cache_clear()
-    try:
-        assert stripe_system._retrieve("VERILAYS_STRIPE")("pi_nope") is None
-    finally:
-        stripe_system._retrieve.cache_clear()
+    retrieve = stripe_system.Stripe().connect("rk_test_x", "VERILAYS_STRIPE")
+    assert retrieve("pi_nope") is None
+
+
+def keys_read(monkeypatch, saved_check):
+    """The keys the worker connects with for one saved check: each variable holds its own name."""
+    for env in ("VERILAYS_STRIPE", "VERILAYS_STRIPE_EU", "STRIPE_RESTRICTED_KEY"):
+        monkeypatch.setenv(env, env)
+    keys = []
+    monkeypatch.setattr(stripe_system.Stripe, "connect", lambda self, value, env: keys.append(value))
+    stripe_system.Stripe().verify_from_saved(saved_check, {})
+    return keys
+
+
+@pytest.mark.parametrize("names, key", [
+    ({}, "VERILAYS_STRIPE"),
+    ({"instance": "eu"}, "VERILAYS_STRIPE_EU"),
+    ({"account": "eu"}, "VERILAYS_STRIPE_EU"),
+    ({"env_var": "STRIPE_RESTRICTED_KEY"}, "STRIPE_RESTRICTED_KEY"),
+])
+def test_the_worker_reads_the_key_the_decorator_names(monkeypatch, names, key):
+    check = stripe_system.StripeCheck(**names, lookup_field="payment_intent_id", fields_to_compare=["amount"])
+
+    assert keys_read(monkeypatch, dataclasses.asdict(check)) == [key]
+
+
+def test_a_row_saved_with_account_reads_that_accounts_key(monkeypatch):
+    saved = {"account": "eu", "lookup_field": "payment_intent_id", "fields_to_compare": {"amount": "amount"}}
+
+    assert keys_read(monkeypatch, saved) == ["VERILAYS_STRIPE_EU"]

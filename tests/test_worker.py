@@ -267,11 +267,40 @@ def test_checked_database_connection_refuses_writes(bookings, monkeypatch):
     postgres_tool()(room=4, start_time="10:00")
     connections = {}
 
-    postgres.verify_from_saved(only_row(bookings)["check"], connections)
+    postgres.Postgres().verify_from_saved(only_row(bookings)["check"], connections)
 
     with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
         connections[DSN].execute("INSERT INTO bookings (room) VALUES (5)")
     connections[DSN].close()
+
+
+def test_wrong_postgres_password_is_a_check_error_on_every_row(bookings, monkeypatch):
+    wrong_password = psycopg.conninfo.make_conninfo(DSN, password="not-the-password")
+    monkeypatch.setenv("VERILAYS_POSTGRES_BOOKINGS", wrong_password)
+    create_booking = postgres_tool()
+    create_booking(room=4, start_time="10:00")
+    create_booking(room=5, start_time="11:00")
+
+    run_once()
+
+    rows = bookings.execute("SELECT status, error FROM verilays_actions").fetchall()
+    assert [row["status"] for row in rows] == ["check_error", "check_error"]
+    assert all("not-the-password" not in row["error"] for row in rows)
+
+
+def test_postgres_starting_up_is_down_not_a_check_error(bookings, monkeypatch):
+    monkeypatch.setenv("VERILAYS_POSTGRES_BOOKINGS", DSN)
+    postgres_tool()(room=4, start_time="10:00")
+
+    def starting_up(*args, **kwargs):
+        raise psycopg.OperationalError('connection to server at "127.0.0.1", port 5432 failed: '
+                                       'FATAL:  the database system is starting up')
+
+    monkeypatch.setattr(psycopg, "connect", starting_up)
+    connections = {}
+    with pytest.raises(psycopg.OperationalError):
+        postgres.Postgres().verify_from_saved(only_row(bookings)["check"], connections)
+    assert connections == {DSN: None}
 
 
 def test_exists_false_is_verified_once_the_row_is_gone_and_mismatch_if_it_stays(bookings, monkeypatch):
