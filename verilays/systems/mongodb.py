@@ -160,7 +160,7 @@ def _connect(url, env):
 def verify_from_saved(saved_check, connections):
     """The worker's entry: the saved MongoCheck → a verify function on this pass's client."""
     check = MongoCheck.from_saved(saved_check)
-    env, url = check.read_url(VERILAYS_MONGODB_ENV)
+    env, url = check.read_env(VERILAYS_MONGODB_ENV)
     database = _database_name(url, env)
     if url in connections and connections[url] is None:
         raise DatabaseDown(f"the database in {env} didn't answer earlier in this pass")
