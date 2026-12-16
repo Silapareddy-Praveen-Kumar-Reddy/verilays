@@ -153,7 +153,7 @@ def charge_customer(amount, currency, customer):
     return {"payment_intent_id": intent.id}
 ```
 
-Give the worker `VERILAYS_STRIPE`: a restricted Stripe key scoped to PaymentIntents: Read, so the worker can read payments back but never move money. Charging more than one Stripe account? `account="eu"` reads `VERILAYS_STRIPE_EU`. Amounts compare in minor units (cents), as Stripe stores them. The PaymentIntent's status is always checked — `succeeded`, unless your tool only authorizes (`expected_status="requires_capture"`) — so a payment still processing, or stuck in `requires_action` waiting on the customer, never reads as verified: it is rechecked until the deadline, then reported as a mismatch naming its status.
+Give the worker `VERILAYS_STRIPE`: a restricted Stripe key scoped to PaymentIntents: Read, so the worker can read payments back but never move money. Charging more than one Stripe account? `instance="eu"` reads `VERILAYS_STRIPE_EU`. If the key is already in a variable such as `STRIPE_RESTRICTED_KEY`, pass its name, `env_var="STRIPE_RESTRICTED_KEY"`, and give the worker that variable instead; only the name is saved, never the key. Upgrade the worker together with the agent: an older worker can't read the Stripe checks this version saves. The old name `account=` still works. Amounts compare in minor units (cents), as Stripe stores them. The PaymentIntent's status is always checked — `succeeded`, unless your tool only authorizes (`expected_status="requires_capture"`) — so a payment still processing, or stuck in `requires_action` waiting on the customer, never reads as verified: it is rechecked until the deadline, then reported as a mismatch naming its status.
 
 For a hotel reservation in [Mews](https://www.mews.com), use `action.mews`:
 

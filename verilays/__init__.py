@@ -500,14 +500,18 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
     return _require_arguments(record, tool_name, compared_arguments, from_state)
 
 
-def _stripe(tool_name: str | None = None, *, account: str | None = None, lookup_field: str,
+def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
+            account: str | None = None, lookup_field: str | dict,
             fields_to_compare: list[str] | dict, expected_status: str = "succeeded",
             deadline: str = "1m", from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads a restricted read-only Stripe key from VERILAYS_STRIPE and checks the PaymentIntent.
 
-    account: only when the agent charges more than one Stripe account; account="eu" reads
+    instance: only when the agent charges more than one Stripe account; instance="eu" reads
     VERILAYS_STRIPE_EU instead. Use a restricted key scoped to PaymentIntents: Read, so the
     worker can read payments back but never move money.
+    env_var: the NAME of the variable that holds the key, not its value:
+    env_var="STRIPE_RESTRICTED_KEY" reads STRIPE_RESTRICTED_KEY instead. Only the name is saved, never the key.
+    account is the old name of instance, and still works.
     lookup_field: "payment_intent_id", the name the tool returns (or takes) the PaymentIntent's id under.
     fields_to_compare: ["amount", "currency"] when the arguments share the PaymentIntent fields' names,
     {"amount": "amount_cents"} (PaymentIntent field: argument) when they don't. Amounts are in minor
@@ -522,17 +526,16 @@ def _stripe(tool_name: str | None = None, *, account: str | None = None, lookup_
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
-        check = StripeCheck(account=account, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
-                            expected_status=expected_status)
+        check = StripeCheck(instance=instance, env_var=env_var, account=account, lookup_field=lookup_field,
+                            fields_to_compare=fields_to_compare, expected_status=expected_status)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
 
-    compared_arguments = tuple(check.fields_to_compare.values())
     record = _action(tool_name, system="stripe", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments), check_now=check_now)
+                     from_state=from_state, check_now=check_now)
 
-    return _require_arguments(record, tool_name, compared_arguments, from_state)
+    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
 def _mews(tool_name: str | None = None, *, hotel: str | None = None, lookup_field: str,
