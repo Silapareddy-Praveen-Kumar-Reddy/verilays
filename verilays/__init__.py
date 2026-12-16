@@ -471,14 +471,19 @@ def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | N
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _google_calendar(tool_name: str | None = None, *, calendar: str | None = None, lookup_field: str | None = None,
+def _google_calendar(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
+                     calendar: str | None = None, lookup_field: str | dict | None = None,
                      fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False,
                      check_now: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
-    calendar: only when the agent books into more than one calendar; calendar="support" reads
+    instance: only when the agent books into more than one calendar; instance="support" reads
     VERILAYS_GOOGLE_CALENDAR_SUPPORT instead.
-    lookup_field: "event_id" when the tool returns (or takes) the event's id under that name.
+    env_var: the NAME of the variable that holds the calendar's id, not its value:
+    env_var="SALES_CALENDAR_ID" reads SALES_CALENDAR_ID instead.
+    calendar is the old name of instance, and still works.
+    lookup_field: "event_id" when the tool returns (or takes) the event's id under that name,
+    {"event_id": "booking_id"} when it uses another name.
     Without it, the event is found by its start time and attendee email.
     fields_to_compare: ["start", "attendee_email"] when the arguments share the event fields' names,
     {"start": "start_time"} (event field: argument) when they don't.
@@ -488,14 +493,18 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
-        check = GoogleCalendarCheck(calendar=calendar, lookup_field=lookup_field, fields_to_compare=fields_to_compare)
+        check = GoogleCalendarCheck(instance=instance, env_var=env_var, calendar=calendar, lookup_field=lookup_field,
+                                    fields_to_compare=fields_to_compare)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
 
+    lookup_name = None
+    if check.lookup_field is not None:
+        [lookup_name] = check.lookup_field.values()
     compared_arguments = tuple(check.fields_to_compare.values())
     record = _action(tool_name, system="google_calendar", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments), check_now=check_now)
+                     from_state=from_state, saved_fields=(lookup_name, compared_arguments), check_now=check_now)
 
     return _require_arguments(record, tool_name, compared_arguments, from_state)
 

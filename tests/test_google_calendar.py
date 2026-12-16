@@ -1,3 +1,4 @@
+import dataclasses
 import datetime
 
 import httplib2
@@ -134,6 +135,7 @@ def test_without_an_id_two_matching_events_are_ambiguous():
     {"fields_to_compare": ["phone"]},                      # not an event field
     {"fields_to_compare": ["title"]},                      # no lookup_field and no start + attendee_email
     {"fields_to_compare": "start", "lookup_field": 42},    # lookup_field isn't a str
+    {"fields_to_compare": "start", "lookup_field": "event_id", "calendar": "sales", "instance": "sales"},
 ])
 def test_a_bad_setting_still_runs_the_tool_unchecked(db, bad):
     @verilays.action.google_calendar(**bad)
@@ -178,4 +180,32 @@ def test_no_calendar_id_set_is_a_config_error(monkeypatch):
     monkeypatch.delenv("VERILAYS_GOOGLE_CALENDAR", raising=False)
     saved = {"calendar": None, "lookup_field": "event_id", "fields_to_compare": {"start": "start"}}
     with pytest.raises(ConfigError):
-        google_calendar.verify_from_saved(saved, {})
+        google_calendar.GoogleCalendar().verify_from_saved(saved, {})
+
+
+def calendars_read(monkeypatch, saved_check):
+    """The calendar ids the worker connects with for one saved check: each variable holds its own name."""
+    for env in ("VERILAYS_GOOGLE_CALENDAR", "VERILAYS_GOOGLE_CALENDAR_SALES", "SALES_CALENDAR_ID"):
+        monkeypatch.setenv(env, env)
+    calendar_ids = []
+    monkeypatch.setattr(google_calendar.GoogleCalendar, "connect", lambda self, value, env: calendar_ids.append(value))
+    google_calendar.GoogleCalendar().verify_from_saved(saved_check, {})
+    return calendar_ids
+
+
+@pytest.mark.parametrize("names, calendar_id", [
+    ({}, "VERILAYS_GOOGLE_CALENDAR"),
+    ({"instance": "sales"}, "VERILAYS_GOOGLE_CALENDAR_SALES"),
+    ({"calendar": "sales"}, "VERILAYS_GOOGLE_CALENDAR_SALES"),
+    ({"env_var": "SALES_CALENDAR_ID"}, "SALES_CALENDAR_ID"),
+])
+def test_the_worker_reads_the_calendar_the_decorator_names(monkeypatch, names, calendar_id):
+    check = google_calendar.GoogleCalendarCheck(**names, fields_to_compare=["start", "attendee_email"])
+
+    assert calendars_read(monkeypatch, dataclasses.asdict(check)) == [calendar_id]
+
+
+def test_a_row_saved_with_calendar_reads_that_calendars_id(monkeypatch):
+    saved = {"calendar": "sales", "lookup_field": "event_id", "fields_to_compare": {"start": "start"}}
+
+    assert calendars_read(monkeypatch, saved) == ["VERILAYS_GOOGLE_CALENDAR_SALES"]
