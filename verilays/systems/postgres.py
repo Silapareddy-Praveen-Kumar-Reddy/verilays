@@ -83,7 +83,7 @@ CHECK_TIMEOUT_SECONDS = 5
 def verify_from_saved(saved_check, connections):
     """The worker's entry: the saved PostgresCheck → a verify function on this pass's connection."""
     check = PostgresCheck.from_saved(saved_check)
-    env, url = check.read_url(VERILAYS_POSTGRES_ENV)
+    env, url = check.read_env(VERILAYS_POSTGRES_ENV)
     url = plain_postgres_url(url)
     if url in connections and connections[url] is None:
         raise DatabaseDown(f"the database in {env} didn't answer earlier in this pass")

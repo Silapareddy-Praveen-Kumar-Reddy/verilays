@@ -1,0 +1,85 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, fields
+
+from verilays.checks import CheckResult, DatabaseDown, by_column
+
+
+@dataclass(kw_only=True)
+class SystemCheck:
+    """The settings every system's check shares: which argument finds the record, and which to compare.
+    Each system adds where the record lives (PostgresCheck adds `table`)."""
+    lookup_field: str | dict
+    fields_to_compare: list | dict
+
+    def __post_init__(self):
+        # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
+        for f in fields(self):
+            value = getattr(self, f.name)
+            if not isinstance(value, f.type):
+                raise TypeError(f"{f.name} must be {getattr(f.type, '__name__', f.type)}, got {value!r}")
+        # Saved and read back as {column: argument}, whichever form was passed.
+        self.lookup_field = by_column(self.lookup_field)
+        if len(self.lookup_field) != 1:
+            raise ValueError(f"lookup_field must name one column, got {self.lookup_field!r}")
+        self.fields_to_compare = by_column(self.fields_to_compare)
+        for column, argument in {**self.lookup_field, **self.fields_to_compare}.items():
+            if not isinstance(column, str) or not isinstance(argument, str):
+                raise TypeError(f"column and argument names must be str, got {column!r}: {argument!r}")
+
+    @classmethod
+    def from_saved(cls, saved):
+        """Older rows miss newer keys (the defaults fill them); a newer Verilays's extra keys are dropped."""
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in saved.items() if k in known})
+
+
+class System(ABC):
+    """The worker side of a system. A system fills in `connect` and `check`, and `is_down`/`close`
+    when it holds a connection; `verify_from_saved` does the rest, the same way for every system."""
+    env_prefix: str      # "VERILAYS_POSTGRES"
+    check_class: type    # PostgresCheck
+
+    @abstractmethod
+    def connect(self, value, env):
+        """Open the system read-only from the variable's value. Called once per pass per value."""
+
+    @abstractmethod
+    def check(self, client, check, params, result, row) -> CheckResult:
+        """Read the record back through `client` and compare it with what the tool claimed."""
+
+    def is_down(self, error) -> bool:
+        """True for an error that means the system stopped answering (a timeout, a lost connection),
+        so its other rows wait for the next pass instead of each waiting the full timeout."""
+        return False
+
+    def close(self, client):
+        pass
+
+    def verify_from_saved(self, saved_check, connections):
+        """The worker's entry: the saved check → a verify function on this pass's connection.
+
+        `connections` maps a variable's value to its client, or to None once it failed to answer in this pass.
+        """
+        check = self.check_class.from_saved(saved_check)
+        env, value = check.read_env(self.env_prefix)
+        if value in connections and connections[value] is None:
+            raise DatabaseDown(f"the system in {env} didn't answer earlier in this pass")
+        if value not in connections:
+            try:
+                connections[value] = self.connect(value, env)
+            except Exception as e:
+                if self.is_down(e):
+                    connections[value] = None
+                raise
+        client = connections[value]
+
+        def verify(params, result, row):
+            try:
+                return self.check(client, check, params, result, row)
+            except Exception as e:
+                if self.is_down(e):
+                    self.close(client)
+                    connections[value] = None
+                raise
+
+        return verify

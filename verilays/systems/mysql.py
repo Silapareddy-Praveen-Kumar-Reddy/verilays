@@ -120,7 +120,7 @@ def _connect(url, env):
 def verify_from_saved(saved_check, connections):
     """The worker's entry: the saved MySQLCheck → a verify function on this pass's connection."""
     check = MySQLCheck.from_saved(saved_check)
-    env, url = check.read_url(VERILAYS_MYSQL_ENV)
+    env, url = check.read_env(VERILAYS_MYSQL_ENV)
     if url in connections and connections[url] is None:
         raise DatabaseDown(f"the database in {env} didn't answer earlier in this pass")
     if url not in connections:
