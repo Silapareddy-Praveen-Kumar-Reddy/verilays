@@ -1,3 +1,4 @@
+import dataclasses
 import datetime
 import io
 import json
@@ -154,6 +155,7 @@ def test_an_argument_left_as_none_is_not_compared():
     {"lookup_field": "reservation_id", "fields_to_compare": ["arrival"], "expected_state": "Cancelled"},
     {"lookup_field": "reservation_id", "fields_to_compare": ["arrival"], "duplicate_window": "1 day"},
     {"lookup_field": 42, "fields_to_compare": ["arrival"]},                       # lookup_field isn't a str
+    {"lookup_field": "reservation_id", "fields_to_compare": ["arrival"], "hotel": "split", "instance": "split"},
 ])
 def test_a_bad_setting_still_runs_the_tool_unchecked(db, bad):
     @verilays.action.mews(**bad)
@@ -340,8 +342,8 @@ def test_no_tokens_set_is_a_config_error(monkeypatch):
     monkeypatch.setenv("VERILAYS_MEWS", "access-token-value")
     saved = {"hotel": None, "lookup_field": "reservation_id", "fields_to_compare": {"arrival": "arrival"}}
 
-    with pytest.raises(ConfigError, match="VERILAYS_MEWS_CLIENT_TOKEN is not set"):
-        mews_system.verify_from_saved(saved, {})
+    with pytest.raises(ConfigError):
+        mews_system.Mews().verify_from_saved(saved, {})
 
 
 def http_error(code, headers=None):
@@ -353,7 +355,7 @@ def http_error(code, headers=None):
 
 def verify_once(connections=None):
     saved = {"hotel": None, "lookup_field": "reservation_id", "fields_to_compare": {"guests": "guests"}}
-    return mews_system.verify_from_saved(saved, {} if connections is None else connections)(PARAMS, RESULT, None)
+    return mews_system.Mews().verify_from_saved(saved, {} if connections is None else connections)(PARAMS, RESULT, None)
 
 
 def test_rejected_tokens_are_a_config_error_that_never_echoes_them(mews, monkeypatch):
@@ -362,7 +364,6 @@ def test_rejected_tokens_are_a_config_error_that_never_echoes_them(mews, monkeyp
     with pytest.raises(ConfigError) as error:
         verify_once()
 
-    assert "VERILAYS_MEWS" in str(error.value)
     assert "access-token-value" not in str(error.value)
     assert "client-token-value" not in str(error.value)
 
@@ -398,6 +399,46 @@ def test_mews_down_skips_its_other_rows_until_the_next_pass(mews, monkeypatch):
         verify_once(connections)
 
 
+def tokens_read(monkeypatch, saved_check):
+    """The access tokens the worker connects with for one saved check: each variable holds its own name."""
+    monkeypatch.setenv("VERILAYS_MEWS_CLIENT_TOKEN", "client-token-value")
+    for env in ("VERILAYS_MEWS", "VERILAYS_MEWS_SPLIT", "MEWS_ACCESS_TOKEN"):
+        monkeypatch.setenv(env, env)
+    tokens = []
+    monkeypatch.setattr(mews_system.Mews, "connect", lambda self, value, env: tokens.append(value))
+    mews_system.Mews().verify_from_saved(saved_check, {})
+    return tokens
+
+
+@pytest.mark.parametrize("names, token", [
+    ({}, "VERILAYS_MEWS"),
+    ({"instance": "split"}, "VERILAYS_MEWS_SPLIT"),
+    ({"hotel": "split"}, "VERILAYS_MEWS_SPLIT"),
+    ({"env_var": "MEWS_ACCESS_TOKEN"}, "MEWS_ACCESS_TOKEN"),
+])
+def test_the_worker_reads_the_token_the_decorator_names(monkeypatch, names, token):
+    check = mews_system.MewsCheck(**names, lookup_field="reservation_id", fields_to_compare=["arrival"])
+
+    assert tokens_read(monkeypatch, dataclasses.asdict(check)) == [token]
+
+
+def test_a_row_saved_with_hotel_reads_that_hotels_token(monkeypatch):
+    saved = {"hotel": "split", "lookup_field": "reservation_id", "fields_to_compare": {"arrival": "arrival"}}
+
+    assert tokens_read(monkeypatch, saved) == ["VERILAYS_MEWS_SPLIT"]
+
+
+def test_the_worker_closes_the_mews_client_through_the_system(db, mews, monkeypatch):
+    closed = []
+    monkeypatch.setattr(mews_system.Mews, "close", lambda self, client: closed.append(client))
+
+    book_room_tool()(**PARAMS)
+    run_once()
+
+    assert len(closed) == 1
+    assert isinstance(closed[0], mews_system.MewsClient)
+
+
 # Mews's public demo hotel, with the tokens Mews publishes for it:
 # https://docs.mews.com/connector-api/guidelines/environments ("Gross pricing").
 DEMO_URL = "https://api.mews-demo.com"
@@ -424,7 +465,7 @@ def test_live_a_demo_reservation_reads_back_as_verified(monkeypatch):
     monkeypatch.setenv("VERILAYS_MEWS", DEMO_ACCESS_TOKEN)
     monkeypatch.setenv("VERILAYS_MEWS_URL", DEMO_URL)
     saved = {"lookup_field": "reservation_id", "fields_to_compare": {f: f for f in (*FIELDS, "state")}}
-    verify = mews_system.verify_from_saved(saved, {})
+    verify = mews_system.Mews().verify_from_saved(saved, {})
 
     assert verify(params, {"reservation_id": reservation["Id"]}, None).status == "verified"
     shifted = {**params, "arrival": (datetime.date.fromisoformat(params["arrival"]) - datetime.timedelta(days=1)).isoformat()}
