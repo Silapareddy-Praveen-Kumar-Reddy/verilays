@@ -9,7 +9,7 @@ from pymysql.cursors import DictCursor
 
 from verilays.checks import ConfigError
 from verilays.lookback.types import LiveError
-from verilays.systems.mysql import VERILAYS_MYSQL_ENV, _connect, _ident
+from verilays.systems.mysql import VERILAYS_MYSQL_ENV, MySQL, _ident
 
 # Values per query; a longer look-back is read in several.
 CHUNK = 1000
@@ -64,7 +64,7 @@ def _connection(db, connections, url_env=None):
         raise LiveError(f"{env} is not set; set it to the URL of the database to check")
     if env not in connections:
         try:
-            connections[env] = _connect(os.environ[env], env)
+            connections[env] = MySQL().connect(os.environ[env], env)
         except ConfigError as e:
             raise LiveError(str(e)) from None
         except pymysql.MySQLError as e:

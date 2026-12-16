@@ -6,7 +6,8 @@ from urllib.parse import unquote, urlparse
 import pymysql
 from pymysql.cursors import DictCursor
 
-from verilays.checks import CheckResult, ConfigError, DatabaseDown, by_column, lookup_value
+from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
+from verilays.systems.base import System
 from verilays.systems.db import DBCheck
 
 VERILAYS_MYSQL_ENV = "VERILAYS_MYSQL"
@@ -87,64 +88,57 @@ CHECK_TIMEOUT_SECONDS = 5
 _CONNECTION_ERRORS = {2002, 2003, 2006, 2013, 2055, 1205, 3024, 1317}
 
 
-def _connect(url, env):
-    """Open url (mysql://user:password@host:port/database) read-only, with the check timeouts."""
-    parsed = urlparse(url)
-    database = unquote(parsed.path.lstrip("/"))
-    if parsed.scheme not in ("mysql", "mysql+pymysql") or not database:
-        # Never echo the URL: it carries the password, and this message is stored on the
-        # action row and (per #197) may be sent to the webhook. Name the env var only,
-        # like the Postgres path does for psycopg's URL-repeating message.
-        raise ConfigError(f"{env} must look like mysql://user:password@host:3306/database")
-    conn = pymysql.connect(
-        host=parsed.hostname or "localhost",
-        port=parsed.port or 3306,
-        user=unquote(parsed.username or ""),
-        password=unquote(parsed.password or ""),
-        database=database,
-        autocommit=True,
-        connect_timeout=CHECK_TIMEOUT_SECONDS,
-        read_timeout=CHECK_TIMEOUT_SECONDS,
-        write_timeout=CHECK_TIMEOUT_SECONDS,
-    )
-    with conn.cursor() as cursor:
-        # read-only: MySQL refuses writes in a read-only transaction even if the URL's user could write.
-        cursor.execute("SET SESSION TRANSACTION READ ONLY")
-        try:
-            cursor.execute(f"SET SESSION MAX_EXECUTION_TIME = {CHECK_TIMEOUT_SECONDS * 1000}")
-        except pymysql.err.OperationalError:
-            pass  # MariaDB spells it max_statement_time; read_timeout still bounds the check
-    return conn
+class MySQL(System):
+    env_prefix = VERILAYS_MYSQL_ENV
+    check_class = MySQLCheck
 
-
-def verify_from_saved(saved_check, connections):
-    """The worker's entry: the saved MySQLCheck → a verify function on this pass's connection."""
-    check = MySQLCheck.from_saved(saved_check)
-    env, url = check.read_env(VERILAYS_MYSQL_ENV)
-    if url in connections and connections[url] is None:
-        raise DatabaseDown(f"the database in {env} didn't answer earlier in this pass")
-    if url not in connections:
+    def connect(self, value, env):
+        """Open value (mysql://user:password@host:port/database) read-only, with the check timeouts."""
+        parsed = urlparse(value)
+        database = unquote(parsed.path.lstrip("/"))
+        if parsed.scheme not in ("mysql", "mysql+pymysql") or not database:
+            # Never echo the URL: it carries the password, and this message is stored on the
+            # action row and may be sent to the webhook. Name the env var only.
+            raise ConfigError(f"{env} must look like mysql://user:password@host:3306/database")
         try:
             # autocommit: a failed query (say, a wrong table) must not abort the next row's check.
-            connections[url] = _connect(url, env)
-        except pymysql.err.OperationalError:
-            connections[url] = None
-            raise
-    conn = connections[url]
-
-    # nullcontext: mysql_row_matches's `with` uses the pass's connection without closing it.
-    check_row = mysql_row_matches(lambda: contextlib.nullcontext(conn), check.table, check.lookup_field,
-                                  check.fields_to_compare, check.exists, check.expected)
-
-    def verify(params, result, ctx):
-        try:
-            return check_row(params, result, ctx)
+            conn = pymysql.connect(
+                host=parsed.hostname or "localhost",
+                port=parsed.port or 3306,
+                user=unquote(parsed.username or ""),
+                password=unquote(parsed.password or ""),
+                database=database,
+                autocommit=True,
+                connect_timeout=CHECK_TIMEOUT_SECONDS,
+                read_timeout=CHECK_TIMEOUT_SECONDS,
+                write_timeout=CHECK_TIMEOUT_SECONDS,
+            )
         except pymysql.err.OperationalError as e:
-            if e.args and e.args[0] in _CONNECTION_ERRORS:
-                # Timed out or lost the connection: skip this database's other rows until the next pass,
-                # or each one waits the full timeout.
-                conn.close()
-                connections[url] = None
-            raise
+            # The server refused the login (1045), the database for this user (1044), or doesn't
+            # have the database (1049): a setting to fix, not an outage.
+            code = e.args[0] if e.args else None
+            if code not in (1044, 1045, 1049):
+                raise
+            raise ConfigError(f"the database in {env} refused the connection: {e.args[1]}") from None
+        with conn.cursor() as cursor:
+            # read-only: MySQL refuses writes in a read-only transaction even if the URL's user could write.
+            cursor.execute("SET SESSION TRANSACTION READ ONLY")
+            try:
+                cursor.execute(f"SET SESSION MAX_EXECUTION_TIME = {CHECK_TIMEOUT_SECONDS * 1000}")
+            except pymysql.err.OperationalError:
+                pass  # MariaDB spells it max_statement_time; read_timeout still bounds the check
+        return conn
 
-    return verify
+    def check(self, client, check, params, result, row):
+        # nullcontext: mysql_row_matches's `with` uses the pass's connection without closing it.
+        check_row = mysql_row_matches(lambda: contextlib.nullcontext(client), check.table, check.lookup_field,
+                                      check.fields_to_compare, check.exists, check.expected)
+        return check_row(params, result, row)
+
+    def is_down(self, error):
+        # Timed out or lost the connection. A wrong table (1146) only fails its own row.
+        return (isinstance(error, pymysql.err.OperationalError)
+                and bool(error.args) and error.args[0] in _CONNECTION_ERRORS)
+
+    def close(self, client):
+        client.close()
