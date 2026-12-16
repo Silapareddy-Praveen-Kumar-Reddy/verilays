@@ -1,15 +1,18 @@
+import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, fields
 
-from verilays.checks import CheckResult, DatabaseDown, by_column
+from verilays.checks import CheckResult, ConfigError, DatabaseDown, by_column
 
 
 @dataclass(kw_only=True)
 class SystemCheck:
-    """The settings every system's check shares: which argument finds the record, and which to compare.
-    Each system adds where the record lives (PostgresCheck adds `table`)."""
+    """The settings every system's check shares: which argument finds the record, which to compare,
+    and which variable holds the system's URL. Each system adds where the record lives (PostgresCheck adds `table`)."""
     lookup_field: str | dict
     fields_to_compare: list | dict
+    instance: str | None = None
+    env_var: str | None = None
 
     def __post_init__(self):
         # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
@@ -25,6 +28,25 @@ class SystemCheck:
         for column, argument in {**self.lookup_field, **self.fields_to_compare}.items():
             if not isinstance(column, str) or not isinstance(argument, str):
                 raise TypeError(f"column and argument names must be str, got {column!r}: {argument!r}")
+        if self.instance is not None and self.env_var is not None:
+            raise ValueError("pass instance or env_var, not both")
+        # A URL here would save its password in the action store.
+        if self.env_var is not None and "://" in self.env_var:
+            raise ValueError("env_var is the variable's name, like 'DATABASE_URL', not the URL")
+
+    def read_env(self, prefix):
+        """The variable holding the system's URL, and the URL, for the worker.
+
+        env_var="DATABASE_URL" → DATABASE_URL; instance="crm" → <prefix>_CRM; neither → <prefix>.
+        """
+        env = prefix
+        if self.env_var is not None:
+            env = self.env_var
+        elif self.instance is not None:
+            env = f"{prefix}_{self.instance.upper()}"
+        if env not in os.environ:
+            raise ConfigError(f"{env} is not set; set it to the URL of the system to check")
+        return env, os.environ[env]
 
     @classmethod
     def from_saved(cls, saved):

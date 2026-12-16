@@ -53,7 +53,7 @@ In `.env`, set `VERILAYS_POSTGRES` to the database your tools write to:
 VERILAYS_POSTGRES=postgresql://readonly:password@your-db-host:5432/shop
 ```
 
-If your agent already has the URL in a variable such as `DATABASE_URL`, pass its name, `url_env="DATABASE_URL"` (not `os.environ["DATABASE_URL"]`), to `action.postgres` and give the worker that variable instead. Only the variable's name is saved, never the URL. The worker still opens it read-only. A SQLAlchemy URL such as `postgresql+psycopg://…` works as is.
+If your agent already has the URL in a variable such as `DATABASE_URL`, pass its name, `env_var="DATABASE_URL"` (not `os.environ["DATABASE_URL"]`), to `action.postgres` and give the worker that variable instead. Only the variable's name is saved, never the URL. The worker still opens it read-only. A SQLAlchemy URL such as `postgresql+psycopg://…` works as is. If it writes to several databases, name each with `instance="crm"`, and the worker reads `VERILAYS_POSTGRES_CRM`. The old names `url_env=` and `db=` still work.
 
 Start it, and check the worker can read the store:
 

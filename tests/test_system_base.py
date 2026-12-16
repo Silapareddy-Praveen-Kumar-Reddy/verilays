@@ -51,6 +51,7 @@ SAVED = {"table": "bookings", "lookup_field": "id", "fields_to_compare": ["room"
 def fake_env(monkeypatch):
     monkeypatch.setenv("VERILAYS_FAKE", "fake://main")
     monkeypatch.setenv("VERILAYS_FAKE_CRM", "fake://crm")
+    monkeypatch.setenv("DATABASE_URL", "fake://app")
 
 
 def test_connects_once_per_value_and_reuses_it():
@@ -113,5 +114,43 @@ def test_another_check_error_keeps_the_connection_open():
 
 def test_a_saved_database_check_keeps_its_keys():
     saved = asdict(PostgresCheck(table="bookings", lookup_field="id", fields_to_compare=["room"]))
-    assert set(saved) == {"db", "url_env", "lookup_field", "fields_to_compare", "duplicate_window",
+    assert set(saved) == {"instance", "env_var", "db", "url_env", "lookup_field", "fields_to_compare", "duplicate_window",
                           "exists", "expected", "table"}
+
+
+@pytest.mark.parametrize("names, env", [
+    ({"instance": "crm"}, "VERILAYS_FAKE_CRM"),
+    ({"db": "crm"}, "VERILAYS_FAKE_CRM"),
+    ({"env_var": "DATABASE_URL"}, "DATABASE_URL"),
+    ({"url_env": "DATABASE_URL"}, "DATABASE_URL"),
+    ({}, "VERILAYS_FAKE"),
+])
+def test_the_new_and_old_names_read_the_same_variable(names, env):
+    check = FakeCheck(table="bookings", lookup_field="id", fields_to_compare=[], **names)
+    assert check.read_env("VERILAYS_FAKE")[0] == env
+
+
+def test_a_new_check_saves_both_names_and_reads_back_the_same():
+    check = FakeCheck(table="bookings", lookup_field="id", fields_to_compare=[], instance="crm")
+    saved = asdict(check)
+
+    assert saved["instance"] == "crm" and saved["db"] == "crm"
+    assert FakeCheck.from_saved(saved) == check
+
+
+def test_a_row_saved_with_only_db_reads_its_instance_variable():
+    system, connections = FakeSystem(), {}
+    system.verify_from_saved({**SAVED, "db": "crm"}, connections)(None, None, None)
+    assert system.connected == ["fake://crm"]
+
+
+@pytest.mark.parametrize("names", [
+    {"db": "crm", "instance": "sales"},
+    {"url_env": "CRM_URL", "env_var": "DATABASE_URL"},
+    {"instance": "crm", "env_var": "DATABASE_URL"},
+    {"db": "crm", "env_var": "DATABASE_URL"},
+    {"env_var": "postgresql://u:secret@host/shop"},
+])
+def test_conflicting_or_unsafe_names_are_refused(names):
+    with pytest.raises(ValueError):
+        FakeCheck(table="bookings", lookup_field="id", fields_to_compare=[], **names)

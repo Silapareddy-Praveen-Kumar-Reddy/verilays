@@ -6,8 +6,9 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from verilays.checks import CheckResult, ConfigError, DatabaseDown, by_column, lookup_value
+from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
 from verilays.store import plain_postgres_url
+from verilays.systems.base import System
 from verilays.systems.db import DBCheck
 
 VERILAYS_POSTGRES_ENV = "VERILAYS_POSTGRES"
@@ -80,40 +81,30 @@ def pg_row_matches(connect: Callable, table: str, lookup_field: str | dict, fiel
 CHECK_TIMEOUT_SECONDS = 5
 
 
-def verify_from_saved(saved_check, connections):
-    """The worker's entry: the saved PostgresCheck → a verify function on this pass's connection."""
-    check = PostgresCheck.from_saved(saved_check)
-    env, url = check.read_env(VERILAYS_POSTGRES_ENV)
-    url = plain_postgres_url(url)
-    if url in connections and connections[url] is None:
-        raise DatabaseDown(f"the database in {env} didn't answer earlier in this pass")
-    if url not in connections:
+class Postgres(System):
+    env_prefix = VERILAYS_POSTGRES_ENV
+    check_class = PostgresCheck
+
+    def connect(self, value, env):
         try:
             # autocommit: a failed query (say, a wrong table) must not abort the next row's check.
             # read_only: Postgres refuses writes here even if the URL's user is allowed to write.
-            connections[url] = psycopg.connect(
-                url, autocommit=True, connect_timeout=CHECK_TIMEOUT_SECONDS,
+            return psycopg.connect(
+                plain_postgres_url(value), autocommit=True, connect_timeout=CHECK_TIMEOUT_SECONDS,
                 options=f"-c statement_timeout={CHECK_TIMEOUT_SECONDS}s -c default_transaction_read_only=on")
         except psycopg.ProgrammingError:
             # psycopg's message repeats the whole URL, password included.
             raise ConfigError(f"{env} must look like postgresql://user:password@host:5432/database") from None
-        except psycopg.OperationalError:
-            connections[url] = None
-            raise
-    conn = connections[url]
 
-    # nullcontext: pg_row_matches's `with` uses the pass's connection without closing it.
-    check_row = pg_row_matches(lambda: contextlib.nullcontext(conn), check.table, check.lookup_field,
-                               check.fields_to_compare, check.exists, check.expected)
+    def check(self, client, check, params, result, row):
+        # nullcontext: pg_row_matches's `with` uses the pass's connection without closing it.
+        check_row = pg_row_matches(lambda: contextlib.nullcontext(client), check.table, check.lookup_field,
+                                   check.fields_to_compare, check.exists, check.expected)
+        return check_row(params, result, row)
 
-    def verify(params, result, ctx):
-        try:
-            return check_row(params, result, ctx)
-        except psycopg.OperationalError:
-            # Timed out or lost the connection: skip this database's other rows until the next pass,
-            # or each one waits the full timeout. A wrong table (ProgrammingError) isn't caught here.
-            conn.close()
-            connections[url] = None
-            raise
+    def is_down(self, error):
+        # Timed out or lost the connection. A wrong table (ProgrammingError) only fails its own row.
+        return isinstance(error, psycopg.OperationalError)
 
-    return verify
+    def close(self, client):
+        client.close()
