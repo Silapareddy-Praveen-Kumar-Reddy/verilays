@@ -34,9 +34,11 @@ The demo runs with `docker compose run --build --rm demo`.
 
 **Then make it built in.** Follow how Postgres is done. A new system is one new file plus two small entries:
 
-- `verilays/systems/postgres.py`: what the decorator saves (`PostgresCheck`), the function that looks the record up and returns a `CheckResult`, and `verify_from_saved`, which opens the connection and turns the saved check into that function. Your system gets its own file next to it. A database's check extends `DBCheck` (`verilays/systems/db.py`), which already has `db`, `url_env`, `lookup_field`, `fields_to_compare`, `duplicate_window`, `exists` and `expected`, and `read_url`, which finds the connection URL: `class PostgresCheck(DBCheck): table: str`.
+- `verilays/systems/postgres.py`: what the decorator saves, `PostgresCheck`, and the worker side, `class Postgres(System)`. Your system gets its own file next to it, with two classes:
+  - **The check** extends `SystemCheck` (`verilays/systems/base.py`), which already has `lookup_field`, `fields_to_compare`, `instance` and `env_var`, and adds where the record lives. A database's check extends `DBCheck` (`verilays/systems/db.py`) instead, which also has `duplicate_window`, `exists` and `expected`: `class PostgresCheck(DBCheck): table: str`.
+  - **The system** extends `System` and sets `env_prefix` (`"VERILAYS_POSTGRES"`) and `check_class`. It fills in `connect(value, env)`, which opens the system read-only from the variable's value, and `check(client, check, params, result, row)`, which reads the record back and returns a `CheckResult`. When it holds a connection, it also fills in `is_down(error)` and `close(client)`. `System.verify_from_saved` does the rest: it finds the variable, connects once per pass, and hands each row to `check`.
 - `verilays/__init__.py`: `action.postgres(...)`, the decorator people write on their tool, and its LangGraph twin in `_LangGraph` (one line, passing `from_state=True`).
-- `verilays/systems/__init__.py`: one entry in `SYSTEMS`, your system's name → its `verify_from_saved`. Each system reads its connection from `VERILAYS_<SYSTEM>`, or `VERILAYS_<SYSTEM>_<DB>` when the check names a db.
+- `verilays/systems/__init__.py`: one entry in `SYSTEMS`, your system's name → `YourSystem().verify_from_saved`. The worker reads the variable `VERILAYS_<SYSTEM>`, `VERILAYS_<SYSTEM>_<INSTANCE>` when the check names an `instance`, or the variable `env_var` names.
 
 Every check keeps four rules:
 
