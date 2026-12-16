@@ -121,7 +121,7 @@ def create_order(customer, amount):
     return {"id": new_id}
 ```
 
-For a MongoDB collection, the same shape with `action.mongodb`, and the worker reads its connection URL from `VERILAYS_MONGODB` (or `VERILAYS_MONGODB_<DB>` when you pass `db=`, or your own variable's name with `url_env=`). The URL names the database, as in `mongodb://readonly:password@host:27017/shop`:
+For a MongoDB collection, the same shape with `action.mongodb`, and the worker reads its connection URL from `VERILAYS_MONGODB` (or `VERILAYS_MONGODB_CRM` when you pass `instance="crm"`, or your own variable's name with `env_var=`; the old names `db=` and `url_env=` still work). The URL names the database, as in `mongodb://readonly:password@host:27017/shop`:
 
 ```python
 @verilays.action.mongodb(collection="orders", lookup_field={"_id": "order_id"},
