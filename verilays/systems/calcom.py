@@ -1,12 +1,12 @@
 import datetime
 import json
-import os
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 
 from verilays.checks import CheckResult, ConfigError, DatabaseDown, by_column, lookup_value
+from verilays.systems.base import System, SystemCheck
 
 VERILAYS_CALCOM_ENV = "VERILAYS_CALCOM"
 API_URL = "https://api.cal.com/v2/bookings"
@@ -18,30 +18,16 @@ BOOKING_STATUSES = ("accepted", "pending", "cancelled", "rejected")
 
 
 @dataclass(kw_only=True)
-class CalcomCheck:
-    account: str | None = None
-    lookup_field: str
-    fields_to_compare: list | dict
+class CalcomCheck(SystemCheck):
     expected_status: str = "accepted"
 
     def __post_init__(self):
-        for f in fields(self):
-            value = getattr(self, f.name)
-            if not isinstance(value, f.type):
-                raise TypeError(f"{f.name} must be {f.type}, got {value!r}")
-        self.fields_to_compare = by_column(self.fields_to_compare)
-        for field, argument in self.fields_to_compare.items():
+        super().__post_init__()
+        for field in self.fields_to_compare:
             if field not in BOOKING_FIELDS:
                 raise ValueError(f"fields_to_compare names {field!r}; a booking has {', '.join(BOOKING_FIELDS)}")
-            if not isinstance(argument, str):
-                raise TypeError(f"argument names must be str, got {field!r}: {argument!r}")
         if self.expected_status not in BOOKING_STATUSES:
             raise ValueError(f"expected_status is {self.expected_status!r}; a booking is one of {', '.join(BOOKING_STATUSES)}")
-
-    @classmethod
-    def from_saved(cls, saved):
-        known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in saved.items() if k in known})
 
 
 def _instant(value):
@@ -96,7 +82,8 @@ def _compare(booking, fields_to_compare, expected_status, params):
 
 def booking_matches(fetch, lookup_field, fields_to_compare, expected_status="accepted"):
     def check(params, result, row):
-        uid = lookup_value(params, result, lookup_field)
+        [(_, lookup_name)] = by_column(lookup_field).items()
+        uid = lookup_value(params, result, lookup_name)
         key = {"booking_uid": uid}
         booking = fetch(str(uid))
         if booking is None:
@@ -134,34 +121,19 @@ class CalcomClient:
                 raise DatabaseDown(f"Cal.com is rate limiting the key in {self.env}") from None
             raise
 
-    def close(self):
-        pass
 
+class Calcom(System):
+    env_prefix = VERILAYS_CALCOM_ENV
+    check_class = CalcomCheck
 
-def verify_from_saved(saved_check, connections):
-    check = CalcomCheck.from_saved(saved_check)
-    env = VERILAYS_CALCOM_ENV
-    if check.account is not None:
-        env = f"{VERILAYS_CALCOM_ENV}_{check.account.upper()}"
-    if env not in os.environ:
-        raise ConfigError(f"{env} is not set; set it to a Cal.com API key that can read bookings")
+    def connect(self, value, env):
+        return CalcomClient(value, env)
 
-    key = ("calcom", env)
-    if key in connections and connections[key] is None:
-        raise DatabaseDown("Cal.com didn't answer earlier in this pass")
-    if key not in connections:
-        connections[key] = CalcomClient(os.environ[env], env)
-    client = connections[key]
+    def check(self, client, check, params, result, row):
+        check_booking = booking_matches(client.booking, check.lookup_field, check.fields_to_compare, check.expected_status)
+        return check_booking(params, result, row)
 
-    check_booking = booking_matches(client.booking, check.lookup_field, check.fields_to_compare, check.expected_status)
-
-    def verify(params, result, row):
-        try:
-            return check_booking(params, result, row)
-        except (urllib.error.URLError, TimeoutError) as e:
-            if isinstance(e, urllib.error.HTTPError) and e.code < 500:
-                raise
-            connections[key] = None
-            raise
-
-    return verify
+    def is_down(self, error):
+        if isinstance(error, urllib.error.HTTPError):
+            return error.code >= 500
+        return isinstance(error, (urllib.error.URLError, TimeoutError, DatabaseDown))

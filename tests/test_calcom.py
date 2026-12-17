@@ -5,7 +5,7 @@ import pytest
 
 from verilays.checks import ConfigError, DatabaseDown
 from verilays.systems import calcom
-from verilays.systems.calcom import CalcomCheck, CalcomClient, booking_matches, verify_from_saved
+from verilays.systems.calcom import Calcom, CalcomCheck, CalcomClient, booking_matches
 
 BOOKING = {
     "uid": "u1",
@@ -135,7 +135,7 @@ def test_wrong_type_rejected():
 
 def test_from_saved_ignores_unknown_keys():
     saved = {"lookup_field": "booking_uid", "fields_to_compare": {"start": "start"}, "future_key": 1}
-    assert CalcomCheck.from_saved(saved).lookup_field == "booking_uid"
+    assert CalcomCheck.from_saved(saved).lookup_field == {"booking_uid": "booking_uid"}
 
 
 # --- CalcomClient HTTP mapping ---
@@ -172,6 +172,8 @@ def test_uid_is_url_quoted(monkeypatch):
 
 # --- verify_from_saved ---
 
+verify_from_saved = Calcom().verify_from_saved
+
 SAVED = {"lookup_field": "uid", "fields_to_compare": {"start": "start"}}
 
 
@@ -181,21 +183,21 @@ def test_missing_env_var_is_config_error(monkeypatch):
         verify_from_saved(SAVED, {})
 
 
-def test_account_reads_suffixed_env_var(monkeypatch):
+def test_instance_reads_suffixed_env_var(monkeypatch):
     monkeypatch.delenv("VERILAYS_CALCOM", raising=False)
     monkeypatch.setenv("VERILAYS_CALCOM_EU", "k")
     connections = {}
-    verify_from_saved({**SAVED, "account": "eu"}, connections)
-    assert ("calcom", "VERILAYS_CALCOM_EU") in connections
+    verify_from_saved({**SAVED, "instance": "eu"}, connections)
+    assert "k" in connections
 
 
 def test_connection_is_reused_within_a_pass(monkeypatch):
     monkeypatch.setenv("VERILAYS_CALCOM", "k")
     connections = {}
     verify_from_saved(SAVED, connections)
-    first = connections[("calcom", "VERILAYS_CALCOM")]
+    first = connections["k"]
     verify_from_saved(SAVED, connections)
-    assert connections[("calcom", "VERILAYS_CALCOM")] is first
+    assert connections["k"] is first
 
 
 def test_network_failure_marks_client_down_for_the_pass(monkeypatch):
@@ -208,6 +210,6 @@ def test_network_failure_marks_client_down_for_the_pass(monkeypatch):
     verify = verify_from_saved(SAVED, connections)
     with pytest.raises(urllib.error.URLError):
         verify({"start": "2027-01-06T12:00:00+05:30"}, {"uid": "u1"}, None)
-    assert connections[("calcom", "VERILAYS_CALCOM")] is None
+    assert connections["k"] is None
     with pytest.raises(DatabaseDown):
         verify_from_saved(SAVED, connections)

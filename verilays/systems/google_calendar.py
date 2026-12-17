@@ -1,6 +1,4 @@
-import functools
-import os
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import google.auth
@@ -11,6 +9,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
+from verilays.systems.base import System, SystemCheck
 
 VERILAYS_GOOGLE_CALENDAR_ENV = "VERILAYS_GOOGLE_CALENDAR"
 # Read-only: Google refuses any write made with these credentials.
@@ -22,33 +21,36 @@ CHECK_TIMEOUT_SECONDS = 5
 
 
 @dataclass(kw_only=True)
-class GoogleCalendarCheck:
-    """What action.google_calendar saves in the action's `check`, and what the worker reads back."""
+class GoogleCalendarCheck(SystemCheck):
+    """What action.google_calendar saves in the action's `check`, and what the worker reads back.
+
+    lookup_field is optional: without it the event is found by its start and attendee email.
+    calendar is the old name of instance. Both names are saved with the same value,
+    so a worker from before instance still reads the row.
+    """
+    lookup_field: str | dict | None = None
     calendar: str | None = None
-    lookup_field: str | None = None
-    fields_to_compare: list | dict
 
     def __post_init__(self):
-        # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
-        for f in fields(self):
-            value = getattr(self, f.name)
-            if not isinstance(value, f.type):
-                raise TypeError(f"{f.name} must be {f.type}, got {value!r}")
-        # Saved and read back as {event field: argument}, whichever form was passed.
-        self.fields_to_compare = by_column(self.fields_to_compare)
-        for field, argument in self.fields_to_compare.items():
+        if self.calendar is not None and self.instance is not None:
+            raise ValueError("pass calendar or instance, not both; calendar is the old name of instance")
+        if self.calendar is not None:
+            self.instance = self.calendar
+        super().__post_init__()
+        self.calendar = self.instance
+        for field in self.fields_to_compare:
             if field not in EVENT_FIELDS:
                 raise ValueError(f"fields_to_compare names {field!r}; an event has {', '.join(EVENT_FIELDS)}")
-            if not isinstance(argument, str):
-                raise TypeError(f"argument names must be str, got {field!r}: {argument!r}")
         if self.lookup_field is None and not {"start", "attendee_email"} <= self.fields_to_compare.keys():
             raise ValueError("without lookup_field, fields_to_compare needs start and attendee_email to find the event")
 
     @classmethod
     def from_saved(cls, saved):
-        """Older rows miss newer keys (the defaults fill them); a newer Verilays's extra keys are dropped."""
-        known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in saved.items() if k in known})
+        """A row saved with both names reads the new one; a row from before instance has only calendar."""
+        saved = dict(saved)
+        if "instance" in saved:
+            saved.pop("calendar", None)
+        return super().from_saved(saved)
 
 
 def _as_datetime(value):
@@ -142,17 +144,19 @@ def _find_events(service, calendar_id, start, attendee_email):
     return matches
 
 
-def calendar_event_matches(service, calendar_id, lookup_field, fields_to_compare):
+def calendar_event_matches(service, calendar_id, lookup_field: str | dict | None, fields_to_compare):
     """Check that exactly one event in the calendar matches and has the `fields_to_compare` values.
 
-    lookup_field: "event_id" reads the event with id result["event_id"] (or params["event_id"]).
+    lookup_field: "event_id" reads the event with id result["event_id"] (or params["event_id"]);
+    {"event_id": "booking_id"} reads it from result["booking_id"].
     Without it, the event is the one at the `start` argument's time with the `attendee_email` argument
     as an attendee; a booking at the wrong time is then not_found, not mismatch.
     fields_to_compare: {event field: argument}, the fields in EVENT_FIELDS.
     """
     def check(params, result, row):
         if lookup_field is not None:
-            event_id = lookup_value(params, result, lookup_field)
+            [(_, lookup_name)] = by_column(lookup_field).items()
+            event_id = lookup_value(params, result, lookup_name)
             key = {"event_id": event_id}
             event = _get_event(service, calendar_id, event_id)
             events = [event] if event is not None else []
@@ -174,9 +178,8 @@ def calendar_event_matches(service, calendar_id, lookup_field, fields_to_compare
     return check
 
 
-@functools.cache
 def _service():
-    """The Calendar client, built once on first use from GOOGLE_APPLICATION_CREDENTIALS (a service account's key file)."""
+    """The Calendar client, built from GOOGLE_APPLICATION_CREDENTIALS (a service account's key file)."""
     try:
         credentials, _ = google.auth.default(scopes=SCOPES)
     except DefaultCredentialsError as e:
@@ -185,17 +188,15 @@ def _service():
     return build("calendar", "v3", http=http)
 
 
-def verify_from_saved(saved_check, connections):
-    """The worker's entry: the saved GoogleCalendarCheck → a verify function on the calendar in VERILAYS_GOOGLE_CALENDAR."""
-    check = GoogleCalendarCheck.from_saved(saved_check)
-    # calendar names one of several calendars; without it, the one calendar is in VERILAYS_GOOGLE_CALENDAR.
-    env = VERILAYS_GOOGLE_CALENDAR_ENV
-    if check.calendar is not None:
-        calendar_name = check.calendar.upper()
-        env = f"{VERILAYS_GOOGLE_CALENDAR_ENV}_{calendar_name}"
+class GoogleCalendar(System):
+    env_prefix = VERILAYS_GOOGLE_CALENDAR_ENV
+    check_class = GoogleCalendarCheck
 
-    if env not in os.environ:
-        raise ConfigError(f"{env} is not set; set it to the id of the calendar to check")
-    calendar_id = os.environ[env]
+    def connect(self, value, env):
+        """The Calendar client and the calendar id in `value`; the credentials come from GOOGLE_APPLICATION_CREDENTIALS."""
+        return _service(), value
 
-    return calendar_event_matches(_service(), calendar_id, check.lookup_field, check.fields_to_compare)
+    def check(self, client, check, params, result, row):
+        service, calendar_id = client
+        check_event = calendar_event_matches(service, calendar_id, check.lookup_field, check.fields_to_compare)
+        return check_event(params, result, row)

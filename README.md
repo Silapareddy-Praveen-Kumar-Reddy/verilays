@@ -53,7 +53,7 @@ In `.env`, set `VERILAYS_POSTGRES` to the database your tools write to:
 VERILAYS_POSTGRES=postgresql://readonly:password@your-db-host:5432/shop
 ```
 
-If your agent already has the URL in a variable such as `DATABASE_URL`, pass its name, `url_env="DATABASE_URL"` (not `os.environ["DATABASE_URL"]`), to `action.postgres` and give the worker that variable instead. Only the variable's name is saved, never the URL. The worker still opens it read-only. A SQLAlchemy URL such as `postgresql+psycopg://…` works as is.
+If your agent already has the URL in a variable such as `DATABASE_URL`, pass its name, `env_var="DATABASE_URL"` (not `os.environ["DATABASE_URL"]`), to `action.postgres` and give the worker that variable instead. Only the variable's name is saved, never the URL. The worker still opens it read-only. A SQLAlchemy URL such as `postgresql+psycopg://…` works as is. If it writes to several databases, name each with `instance="crm"`, and the worker reads `VERILAYS_POSTGRES_CRM`. The old names `url_env=` and `db=` still work.
 
 Start it, and check the worker can read the store:
 
@@ -111,7 +111,7 @@ def create_order(customer, amount):
     return {"id": new_id}
 ```
 
-For a MySQL table, the same shape with `action.mysql`, and the worker reads its connection URL from `VERILAYS_MYSQL` (or `VERILAYS_MYSQL_<DB>` when you pass `db=`, or your own variable's name with `url_env=`):
+For a MySQL table, the same shape with `action.mysql`, and the worker reads its connection URL from `VERILAYS_MYSQL` (or `VERILAYS_MYSQL_CRM` when you pass `instance="crm"`, or your own variable's name with `env_var=`; the old names `db=` and `url_env=` still work):
 
 ```python
 @verilays.action.mysql(table="orders", lookup_field="id",
@@ -121,7 +121,7 @@ def create_order(customer, amount):
     return {"id": new_id}
 ```
 
-For a MongoDB collection, the same shape with `action.mongodb`, and the worker reads its connection URL from `VERILAYS_MONGODB` (or `VERILAYS_MONGODB_<DB>` when you pass `db=`, or your own variable's name with `url_env=`). The URL names the database, as in `mongodb://readonly:password@host:27017/shop`:
+For a MongoDB collection, the same shape with `action.mongodb`, and the worker reads its connection URL from `VERILAYS_MONGODB` (or `VERILAYS_MONGODB_CRM` when you pass `instance="crm"`, or your own variable's name with `env_var=`; the old names `db=` and `url_env=` still work). The URL names the database, as in `mongodb://readonly:password@host:27017/shop`:
 
 ```python
 @verilays.action.mongodb(collection="orders", lookup_field={"_id": "order_id"},
@@ -141,7 +141,7 @@ def book_meeting(start, attendee_email):
     ...
 ```
 
-Give the worker `VERILAYS_GOOGLE_CALENDAR` (the calendar's id) and `GOOGLE_APPLICATION_CREDENTIALS` (a service account's key file; in Docker, mount it into the worker). Share the calendar with that service account. Verilays asks Google for read-only access. `start` needs a timezone, such as `2026-12-01T09:00:00+02:00`. Without an event id, a booking at the wrong time reads as `missing`; to get `mismatch` with the diff, return `{"event_id": ...}` and add `lookup_field="event_id"`.
+Give the worker `VERILAYS_GOOGLE_CALENDAR` (the calendar's id) and `GOOGLE_APPLICATION_CREDENTIALS` (a service account's key file; in Docker, mount it into the worker). Share the calendar with that service account. Verilays asks Google for read-only access. Booking into more than one calendar? `instance="support"` reads `VERILAYS_GOOGLE_CALENDAR_SUPPORT`. If the id is already in a variable such as `SALES_CALENDAR_ID`, pass its name, `env_var="SALES_CALENDAR_ID"`, and give the worker that variable instead. Upgrade the worker together with the agent: an older worker can't read the Calendar checks this version saves. The old name `calendar=` still works. `start` needs a timezone, such as `2026-12-01T09:00:00+02:00`. Without an event id, a booking at the wrong time reads as `missing`; to get `mismatch` with the diff, return `{"event_id": ...}` and add `lookup_field="event_id"`.
 
 For a Stripe charge, use `action.stripe`:
 
@@ -153,7 +153,7 @@ def charge_customer(amount, currency, customer):
     return {"payment_intent_id": intent.id}
 ```
 
-Give the worker `VERILAYS_STRIPE`: a restricted Stripe key scoped to PaymentIntents: Read, so the worker can read payments back but never move money. Charging more than one Stripe account? `account="eu"` reads `VERILAYS_STRIPE_EU`. Amounts compare in minor units (cents), as Stripe stores them. The PaymentIntent's status is always checked — `succeeded`, unless your tool only authorizes (`expected_status="requires_capture"`) — so a payment still processing, or stuck in `requires_action` waiting on the customer, never reads as verified: it is rechecked until the deadline, then reported as a mismatch naming its status.
+Give the worker `VERILAYS_STRIPE`: a restricted Stripe key scoped to PaymentIntents: Read, so the worker can read payments back but never move money. Charging more than one Stripe account? `instance="eu"` reads `VERILAYS_STRIPE_EU`. If the key is already in a variable such as `STRIPE_RESTRICTED_KEY`, pass its name, `env_var="STRIPE_RESTRICTED_KEY"`, and give the worker that variable instead; only the name is saved, never the key. Upgrade the worker together with the agent: an older worker can't read the Stripe checks this version saves. The old name `account=` still works. Amounts compare in minor units (cents), as Stripe stores them. The PaymentIntent's status is always checked — `succeeded`, unless your tool only authorizes (`expected_status="requires_capture"`) — so a payment still processing, or stuck in `requires_action` waiting on the customer, never reads as verified: it is rechecked until the deadline, then reported as a mismatch naming its status.
 
 For a hotel reservation in [Mews](https://www.mews.com), use `action.mews`:
 
@@ -166,7 +166,7 @@ def book_room(arrival, departure, room_category_id, rate_id, guests):
     return {"reservation_id": reservation["Id"]}
 ```
 
-Give the worker `VERILAYS_MEWS_CLIENT_TOKEN` (your integration's client token) and `VERILAYS_MEWS` (the hotel's access token). Booking more than one hotel? `hotel="split"` reads `VERILAYS_MEWS_SPLIT`. Against Mews's demo, also set `VERILAYS_MEWS_URL=https://api.mews-demo.com`. The worker only reads reservations and the hotel's settings, but a Mews token can't be limited to reading the way a Stripe key can, so give the worker a dedicated integration with read permissions only.
+Give the worker `VERILAYS_MEWS_CLIENT_TOKEN` (your integration's client token) and `VERILAYS_MEWS` (the hotel's access token). Booking more than one hotel? `instance="split"` reads `VERILAYS_MEWS_SPLIT`. If the access token is already in a variable such as `MEWS_ACCESS_TOKEN`, pass its name, `env_var="MEWS_ACCESS_TOKEN"`, and give the worker that variable instead; only the name is saved, never the token. Upgrade the worker together with the agent: an older worker can't read the Mews checks this version saves. The old name `hotel=` still works. Against Mews's demo, also set `VERILAYS_MEWS_URL=https://api.mews-demo.com`. The worker only reads reservations and the hotel's settings, but a Mews token can't be limited to reading the way a Stripe key can, so give the worker a dedicated integration with read permissions only.
 
 `arrival` and `departure` compare as dates at the hotel, in its time zone: `"2027-02-12"` matches a stay that starts that day, whatever its check-in time in UTC, and a stay that slipped a night is a mismatch, `arrival: expected 2027-02-12, got 2027-02-11`. The other fields are `room_category_id`, `rate_id`, `guest_id`, `guests` (the total of the reservation's person counts) and `state`. The state is always checked — `Confirmed`, unless your tool holds a room (`expected_state="Optional"`) — so a canceled reservation never reads as verified: it's a mismatch naming its state and Mews's cancellation reason. Canceled after it was verified, before the deadline, it's `ambiguous`; after the deadline a verified reservation isn't read again. The same booking twice inside `duplicate_window` (default `1m`), as when a retry books the same nights again, is listed as a duplicate.
 

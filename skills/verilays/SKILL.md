@@ -76,7 +76,7 @@ The worker's verdict comes later. To let the agent hear "this looks wrong" in th
 - Add `check_now=True` to the tool's decorator. The tool's check also runs right after it returns. Its return value doesn't change.
 - **LangChain `create_agent`:** add `middleware=[verilays.langgraph.Summary()]`, and install `verilays[langgraph]`. That's all: before each model call, it adds a note such as `book (id 42): looks wrong, not final: room expected 4, differs`.
 - **A hand-built LangGraph graph, or the person's own agent loop:** call `verilays.start_run()` right before each `graph.invoke(...)` or before the loop, in the code that handles the request. Not once at startup, and not inside the graph: a list created there doesn't reach the tools. Then add the note before each model call: `verilays.langgraph.summary_node` as a node between the tools and the model, or `note = verilays.summary()` in the loop.
-- The check runs in the agent's process, so it needs the database URL there too. A tool with `url_env=` (such as `url_env="DATABASE_URL"`) already has it: the check reads the variable the agent connects with, and nothing needs adding. Otherwise, set `VERILAYS_POSTGRES`, `VERILAYS_MYSQL` or `VERILAYS_MONGODB` (or `_<DB>` for `db=`) in the agent's environment too.
+- The check runs in the agent's process, so it needs the database URL there too. A tool with `env_var=` (such as `env_var="DATABASE_URL"`) already has it: the check reads the variable the agent connects with, and nothing needs adding. Otherwise, set `VERILAYS_POSTGRES`, `VERILAYS_MYSQL` or `VERILAYS_MONGODB` (or `_<INSTANCE>` for `instance=`) in the agent's environment too.
 
 ### 5. Run the worker
 
@@ -88,9 +88,10 @@ The worker's verdict comes later. To let the agent hear "this looks wrong" in th
 Both need these **environment variables**, where the worker runs:
 
 - `VERILAYS_DSN`: the action store.
-- `VERILAYS_POSTGRES`: the database the Postgres checks read (`VERILAYS_POSTGRES_<DB>` for each tool with `db=`; the agent's own variable, such as `DATABASE_URL`, for each tool with `url_env=`).
-- `VERILAYS_MYSQL`: the database the MySQL checks read (`VERILAYS_MYSQL_<DB>` for each tool with `db=`; the agent's own variable for each tool with `url_env=`).
-- `VERILAYS_MONGODB`: the database the MongoDB checks read (`VERILAYS_MONGODB_<DB>` for each tool with `db=`; the agent's own variable for each tool with `url_env=`).
+- `VERILAYS_POSTGRES`: the database the Postgres checks read (`VERILAYS_POSTGRES_<INSTANCE>` for each tool with `instance=`; the agent's own variable, such as `DATABASE_URL`, for each tool with `env_var=`).
+- `VERILAYS_MYSQL`: the database the MySQL checks read (`VERILAYS_MYSQL_<INSTANCE>` for each tool with `instance=`; the agent's own variable for each tool with `env_var=`).
+- `VERILAYS_MONGODB`: the database the MongoDB checks read (`VERILAYS_MONGODB_<INSTANCE>` for each tool with `instance=`; the agent's own variable for each tool with `env_var=`).
+- The old names `db=` and `url_env=` still work, the same as `instance=` and `env_var=`.
 - Optional, to see each verdict in the agent's traces: the Langfuse keys, `OTEL_EXPORTER_OTLP_*`, or `BRAINTRUST_API_KEY` with `BRAINTRUST_PARENT`. The worker then sends each final verdict as a span under the tool call. Outside the Langfuse setup, install `verilays[otel]` where the worker runs. The README, "Braintrust, Phoenix or any OpenTelemetry backend", has the details.
 
 **Inside the agent:** change the `init` call from step 3 to `verilays.init(os.environ["VERILAYS_DSN"], worker_every=10)`. That's all: it checks every 10 seconds in a background thread, which stops when the agent exits. Its verdicts show in the agent's log, or on stderr if the agent set up no logging. The worker reads the variables from the agent's process environment (`os.environ`), not from `--env-file`: if the agent reads `.env` into a settings object only (pydantic-settings, for example), also load it into the environment, such as with `python-dotenv` or `env_file:` in Docker Compose, or the checks end up `check_error`. Any script or test that imports the agent also starts a worker; that's harmless, since two workers never check the same action.

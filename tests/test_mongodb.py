@@ -220,7 +220,7 @@ def test_action_mongodb_saves_its_check_in_the_row_and_needs_no_verify(db):
 
     row = db.execute("SELECT * FROM verilays_actions").fetchone()
     assert row["system"] == "mongodb"
-    assert row["check"] == {"db": "shop", "url_env": None, "collection": "orders",
+    assert row["check"] == {"instance": "shop", "env_var": None, "db": "shop", "url_env": None, "collection": "orders",
                             "lookup_field": {"_id": "order_id"},
                             "fields_to_compare": {"customer": "customer", "amount": "amount"},
                             "duplicate_window": "1m", "exists": True, "expected": None}
@@ -353,6 +353,28 @@ def test_action_mongodb_with_url_env_reads_the_agents_own_variable(db, monkeypat
     assert only_row(db)["status"] == "verified"
 
 
+def test_action_mongodb_with_instance_reads_verilays_mongodb_instance(db, monkeypatch):
+    fake_mongo(monkeypatch, [DOCUMENT])
+    monkeypatch.setenv("VERILAYS_MONGODB_CRM", URL)
+    order_tool(instance="crm")("Dana", 49)
+
+    run_once()
+
+    assert only_row(db)["status"] == "verified"
+
+
+def test_action_mongodb_with_env_var_reads_the_agents_own_variable(db, monkeypatch):
+    fake_mongo(monkeypatch, [DOCUMENT])
+    monkeypatch.delenv("VERILAYS_MONGODB", raising=False)
+    monkeypatch.setenv("MONGODB_URI", URL)
+    order_tool(env_var="MONGODB_URI")("Dana", 49)
+    assert only_row(db)["check"]["env_var"] == "MONGODB_URI"  # the name only, never the URL
+
+    run_once()
+
+    assert only_row(db)["status"] == "verified"
+
+
 def test_a_second_call_with_the_same_values_is_a_duplicate(db, monkeypatch):
     fake_mongo(monkeypatch, [DOCUMENT])
     monkeypatch.setenv("VERILAYS_MONGODB", URL)
@@ -377,7 +399,7 @@ def test_a_bad_mongodb_url_is_a_config_error_that_never_echoes_the_url(url):
     # The ConfigError message is stored on the action row and may reach the webhook,
     # so it must name the env var without repeating the URL or its password.
     with pytest.raises(ConfigError) as raised:
-        mongodb._connect(url, "VERILAYS_MONGODB_SHOP")
+        mongodb.MongoDB().connect(url, "VERILAYS_MONGODB_SHOP")
 
     message = str(raised.value)
     assert "VERILAYS_MONGODB_SHOP" in message
@@ -393,7 +415,7 @@ def test_a_field_under_a_compared_parent_is_not_projected_twice(monkeypatch):
     saved = {"collection": "orders", "lookup_field": {"_id": "order_id"},
              "fields_to_compare": {"address": "address", "address.city": "city"}}
 
-    verify = mongodb.verify_from_saved(saved, {})
+    verify = mongodb.MongoDB().verify_from_saved(saved, {})
     res = verify({"address": {"city": "Lamongan"}, "city": "Lamongan"}, RESULT, None)
 
     assert res.status == "verified"
@@ -405,7 +427,7 @@ def test_missing_db_env_var_is_a_config_error(monkeypatch):
     saved = {"db": "shop", "collection": "orders", "lookup_field": "_id", "fields_to_compare": []}
 
     with pytest.raises(ConfigError) as raised:
-        mongodb.verify_from_saved(saved, {})
+        mongodb.MongoDB().verify_from_saved(saved, {})
 
     assert "VERILAYS_MONGODB_SHOP" in str(raised.value)
 
@@ -417,14 +439,14 @@ def test_a_database_that_never_answers_is_skipped_for_the_rest_of_the_pass(monke
     saved = {"collection": "orders", "lookup_field": {"_id": "order_id"}, "fields_to_compare": []}
     connections = {}
 
-    verify = mongodb.verify_from_saved(saved, connections)
+    verify = mongodb.MongoDB().verify_from_saved(saved, connections)
     with pytest.raises(ServerSelectionTimeoutError):
         verify(PARAMS, RESULT, None)
 
     assert connections[URL] is None
     assert clients[0].closed
     with pytest.raises(DatabaseDown):
-        mongodb.verify_from_saved(saved, connections)
+        mongodb.MongoDB().verify_from_saved(saved, connections)
 
 
 def test_a_rejected_user_is_a_config_error_that_never_echoes_the_password(monkeypatch):
@@ -433,7 +455,7 @@ def test_a_rejected_user_is_a_config_error_that_never_echoes_the_password(monkey
     monkeypatch.setenv("VERILAYS_MONGODB", URL)
     saved = {"collection": "orders", "lookup_field": {"_id": "order_id"}, "fields_to_compare": []}
 
-    verify = mongodb.verify_from_saved(saved, {})
+    verify = mongodb.MongoDB().verify_from_saved(saved, {})
     with pytest.raises(ConfigError) as raised:
         verify(PARAMS, RESULT, None)
 

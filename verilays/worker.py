@@ -1,3 +1,4 @@
+import collections
 import datetime
 import logging
 import os
@@ -29,7 +30,7 @@ def _verify_from_check(row, connections):
 
     fn = SYSTEMS[row["system"]]
 
-    return fn(row["check"], connections)
+    return fn(row["check"], connections[row["system"]])
 
 
 # Verdicts on the agent. pending and check_error aren't; failed is written by the SDK and never checked.
@@ -96,7 +97,8 @@ def run_once(now=None):
     """
     # A row that stays pending must not come back in this pass, so each batch starts after the last one.
     after = (datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), uuid.UUID(int=0))
-    connections = {}
+    # The system's name → its connections (URL → connection), so each is closed by the system that opened it.
+    connections = collections.defaultdict(dict)
     platforms = _open_platforms()
     exporter = otel.open_exporter()
     try:
@@ -137,9 +139,11 @@ def run_once(now=None):
             if exporter:
                 _export_spans(conn, now, exporter)
     finally:
-        for checked_db in connections.values():
-            if checked_db is not None:
-                checked_db.close()
+        for system_name, opened in connections.items():
+            system = SYSTEMS[system_name].__self__
+            for client in opened.values():
+                if client is not None:
+                    system.close(client)
         for platform in platforms:
             _flush(platform)
         if exporter:
